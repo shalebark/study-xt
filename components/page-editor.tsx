@@ -9,9 +9,11 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import Image from '@tiptap/extension-image';
-import { Bold, Italic, Heading1, Heading2, List, ListOrdered, Quote, Undo2, Redo2, Plus, Pilcrow, Pencil, Eye } from 'lucide-react';
-import { type Correction, type DocNode, type Page, type Review } from '../lib/model.ts';
-import { latestCompletedReview } from '../lib/clipboard.ts';
+import { Heading1, Heading2, List, ListOrdered, Quote, Pilcrow, Pencil, Eye } from 'lucide-react';
+import { documentText, type Correction, type DocNode, type Page, type Review, type ReviewTarget } from '../lib/model.ts';
+import { combinedCompletedReview } from '../lib/clipboard.ts';
+import { Highlight, TextStyle, editorDocumentText, headingPrefix, positionAtDocumentOffset, resolveReviewTarget } from '../lib/editor-formatting.ts';
+import EditorMenus from './editor-menus';
 
 export { copyPage } from '../lib/clipboard.ts';
 
@@ -21,9 +23,51 @@ export interface PageEditorProps {
   onChange: (doc: DocNode) => void;
   showCorrections: boolean;
   onInsertChild?: () => void;
+  pendingReviewTargets?: { pageId: string; reviewId: string; target: ReviewTarget; snapshot: DocNode }[];
 }
 
 const correctionKey = new PluginKey<DecorationSet>('notebook-corrections');
+type MarkedTarget = { reviewId: string; target: ReviewTarget; snapshotText: string; reviewed: boolean };
+type ReviewMarkerState = { targets: MarkedTarget[]; decorations: DecorationSet };
+const reviewMarkerKey = new PluginKey<ReviewMarkerState>('notebook-review-targets');
+
+function reviewCheckDecorations(doc: ProseMirrorNode, targets: MarkedTarget[]): DecorationSet {
+  const text = editorDocumentText(doc);
+  const positions = new Map<number, MarkedTarget>();
+  for (const target of targets) {
+    const resolved = resolveReviewTarget(text, target.snapshotText, target.target);
+    if (resolved) positions.set(positionAtDocumentOffset(doc, resolved.end, true), target);
+  }
+  return DecorationSet.create(doc, [...positions].map(([position, target]) => Decoration.widget(position, () => {
+    const check = document.createElement('span');
+    check.className = 'review-selection-check';
+    check.textContent = '✓';
+    check.contentEditable = 'false';
+    check.title = target.reviewed ? 'Reviewed passage' : 'Marked for review';
+    check.setAttribute('role', 'img');
+    check.setAttribute('aria-label', check.title);
+    check.setAttribute('data-review-id', target.reviewId);
+    return check;
+  }, { side: 1, key: target.reviewId })));
+}
+
+const ReviewChecks = Extension.create({
+  name: 'notebookReviewChecks',
+  addProseMirrorPlugins() {
+    return [new Plugin<ReviewMarkerState>({
+      key: reviewMarkerKey,
+      state: {
+        init: () => ({ targets: [], decorations: DecorationSet.empty }),
+        apply(transaction, previous) {
+          const targets = transaction.getMeta(reviewMarkerKey) as MarkedTarget[] | undefined;
+          if (targets !== undefined) return { targets, decorations: reviewCheckDecorations(transaction.doc, targets) };
+          return transaction.docChanged ? { targets: previous.targets, decorations: reviewCheckDecorations(transaction.doc, previous.targets) } : previous;
+        },
+      },
+      props: { decorations(state) { return reviewMarkerKey.getState(state)?.decorations; } },
+    })];
+  },
+});
 
 function correctionDecorations(doc: ProseMirrorNode, corrections: Correction[]): DecorationSet {
   const blocks: { start: number; end: number; from: number; to: number; ink: boolean }[] = [];
@@ -102,8 +146,14 @@ const InkImage = Image.extend({
 
 type SlashMenu = { from: number; to: number; query: string; left: number; top: number };
 
-function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChild }: PageEditorProps) {
-  const review = useMemo(() => latestCompletedReview(page), [page.reviews]);
+function EditorSession({ page, readOnly, onChange, showCorrections, pendingReviewTargets = [] }: PageEditorProps) {
+  const review = useMemo(() => combinedCompletedReview(page), [page.reviews]);
+  const markedTargets = useMemo(() => {
+    const targets = new Map<string, MarkedTarget>();
+    for (const item of page.reviews) if (item.target) targets.set(item.id, { reviewId: item.id, target: item.target, snapshotText: item.snapshotText, reviewed: item.status === 'reviewed' });
+    for (const item of pendingReviewTargets) targets.set(item.reviewId, { reviewId: item.reviewId, target: item.target, snapshotText: documentText(item.snapshot), reviewed: false });
+    return [...targets.values()];
+  }, [page.reviews, pendingReviewTargets]);
   const changedSinceReview = !!review && JSON.stringify(page.content) !== JSON.stringify(review.snapshot);
   const [requestedSnapshot, setRequestedSnapshot] = useState(false);
   const [writingMode, setWritingMode] = useState(false);
@@ -120,8 +170,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
   editableRef.current = editable;
   const [slash, setSlash] = useState<SlashMenu | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
-  const [toolbarState, setToolbarState] = useState('');
-  const toolbarStateRef = useRef('');
+  const [reviewEditor, setReviewEditor] = useState<Editor | null>(null);
   const [announcement, setAnnouncement] = useState('');
 
   const flush = useCallback(() => {
@@ -139,17 +188,15 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
     }
   }, []);
 
-  const updateToolbar = useCallback((current: Editor) => {
-    const active = ['bold', 'italic', 'bulletList', 'orderedList', 'blockquote'].filter(name => current.isActive(name)).join('|') + `|h${[1, 2, 3].find(level => current.isActive('heading', { level })) ?? 0}`;
-    if (toolbarStateRef.current !== active) { toolbarStateRef.current = active; setToolbarState(active); }
-  }, []);
-
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['https', 'http', 'mailto'] } }),
-      Placeholder.configure({ placeholder: readOnly ? 'No teacher notes yet.' : 'Write here…  / for blocks' }),
+      Placeholder.configure({ placeholder: readOnly ? '' : 'Write here…' }),
       InkImage,
       CorrectionLayer,
+      ReviewChecks,
+      TextStyle,
+      Highlight,
     ],
     content: page.content,
     editable,
@@ -166,6 +213,15 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
         }
         return false;
       },
+      handleKeyDown(view, event) {
+        if (event.key !== 'Enter' || event.isComposing || view.composing || event.keyCode === 229 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
+        const { $from, empty } = view.state.selection;
+        const current = editorRef.current;
+        if (!current || !editableRef.current || !empty || $from.parent.type.name !== 'paragraph' || $from.parentOffset !== $from.parent.content.size) return false;
+        const heading = headingPrefix($from.parent.textContent);
+        if (!heading || !current.can().setHeading({ level: heading.level })) return false;
+        return current.chain().deleteRange({ from: $from.start(), to: $from.start() + heading.prefixLength }).setHeading({ level: heading.level }).splitBlock().run();
+      },
     },
     onUpdate({ editor: current, transaction }) {
       if (!editableRef.current || !transaction.docChanged) return;
@@ -174,10 +230,12 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
       timerRef.current = setTimeout(flush, 150);
     },
     onBlur: flush,
-    onSelectionUpdate: ({ editor: current }) => updateToolbar(current),
-    onTransaction: ({ editor: current }) => updateToolbar(current),
   });
   editorRef.current = editor;
+
+  useEffect(() => {
+    if (editor) editor.view.dispatch(editor.state.tr.setMeta(reviewMarkerKey, markedTargets));
+  }, [editor, markedTargets]);
 
   useEffect(() => {
     setRequestedSnapshot(false);
@@ -266,8 +324,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
     { name: 'Bullet list', hint: '- + space', icon: List, run: (e: Editor) => e.chain().focus().toggleBulletList().run() },
     { name: 'Numbered list', hint: '1. + space', icon: ListOrdered, run: (e: Editor) => e.chain().focus().toggleOrderedList().run() },
     { name: 'Quote', hint: '> + space', icon: Quote, run: (e: Editor) => e.chain().focus().toggleBlockquote().run() },
-    ...(onInsertChild ? [{ name: 'Page', hint: 'New subpage', icon: Plus, run: (_e: Editor) => { flush(); onInsertChild(); return true; } }] : []),
-  ], [onInsertChild, flush]);
+  ], []);
   const filteredCommands = commands.filter(command => !slash?.query || command.name.toLowerCase().includes(slash.query));
   useEffect(() => { setSlashIndex(0); }, [slash?.query]);
 
@@ -308,32 +365,19 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
     return () => editor.view.dom.removeEventListener('keydown', keydown, true);
   }, [editor, slash, slashIndex, filteredCommands.length, runSlash]);
 
-  const toolbarButton = (label: string, Icon: typeof Bold, action: (e: Editor) => unknown, active = false) => <button type="button" title={label} aria-label={label} aria-pressed={active} disabled={!editor} onMouseDown={event => event.preventDefault()} onClick={() => editor && action(editor)}><Icon size={17} strokeWidth={1.7} /></button>;
-
   return <div className={`page-editor${displayReview ? ' is-reviewed' : ''}${readOnly ? ' is-readonly' : ''}`} ref={rootRef}>
     {showCorrections && review && <div className="review-version-banner" role="status">
       {displayReview ? <><Eye size={14} /><span>Reviewed copy</span>{!readOnly && <button type="button" onClick={() => { setRequestedSnapshot(false); setWritingMode(true); }}>Edit original</button>}</> : <><Pencil size={14} /><span>{changedSinceReview ? 'Original · edited since review' : 'Original'}</span><button type="button" onClick={() => { flush(); setWritingMode(false); setRequestedSnapshot(true); }}>View corrections</button></>}
     </div>}
-    {editable && <div className="editor-toolbar" role="toolbar" aria-label="Format writing" data-active-formats={toolbarState}>
-      {toolbarButton('Bold (Ctrl/⌘ B)', Bold, e => e.chain().focus().toggleBold().run(), editor?.isActive('bold'))}
-      {toolbarButton('Italic (Ctrl/⌘ I)', Italic, e => e.chain().focus().toggleItalic().run(), editor?.isActive('italic'))}
-      <span className="toolbar-divider" aria-hidden="true" />
-      {toolbarButton('Heading 2', Heading2, e => e.chain().focus().toggleHeading({ level: 2 }).run(), editor?.isActive('heading', { level: 2 }))}
-      {toolbarButton('Bullet list', List, e => e.chain().focus().toggleBulletList().run(), editor?.isActive('bulletList'))}
-      {toolbarButton('Numbered list', ListOrdered, e => e.chain().focus().toggleOrderedList().run(), editor?.isActive('orderedList'))}
-      <span className="toolbar-divider" aria-hidden="true" />
-      {toolbarButton('Undo', Undo2, e => e.chain().focus().undo().run())}
-      {toolbarButton('Redo', Redo2, e => e.chain().focus().redo().run())}
-    </div>}
     <div className={`editor-review-layout${displayReview ? ' has-margin' : ''}`}>
       <div className="editor-surface">
         <div hidden={displayReview}><EditorContent editor={editor} /></div>
-        {displayReview && <ReviewedDocument key={review!.id} review={review!} />}
+        {displayReview && <ReviewedDocument key={review!.id} review={review!} targets={markedTargets} onReady={setReviewEditor} />}
       </div>
       {displayReview && <ReviewMargin review={review!} />}
     </div>
-    {slash && editable && filteredCommands.length > 0 && <div className="slash-menu" id={`slash-menu-${page.id}`} role="listbox" aria-label="Insert a block" style={{ left: slash.left, top: slash.top }}>
-      <div className="slash-menu-label">Blocks</div>
+    <EditorMenus editor={displayReview ? reviewEditor : editor} page={page} review={displayReview ? review : undefined} flush={flush} allowEditing={editable} />
+    {slash && editable && filteredCommands.length > 0 && <div className="slash-menu" id={`slash-menu-${page.id}`} role="listbox" aria-label="Insert text" style={{ left: slash.left, top: slash.top }}>
       {filteredCommands.map((command, index) => <button type="button" role="option" id={`slash-command-${page.id}-${index}`} aria-selected={index === slashIndex} key={command.name} onMouseDown={event => event.preventDefault()} onClick={() => runSlash(index)}><command.icon size={18} /><span>{command.name}<small>{command.hint}</small></span></button>)}
     </div>}
     <span className="sr-only" aria-live="polite">{announcement}</span>
@@ -341,9 +385,9 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
 }
 
 /** The writer stays mounted behind this view, preserving its undo history. */
-function ReviewedDocument({ review }: { review: Review }) {
+function ReviewedDocument({ review, targets, onReady }: { review: Review; targets: MarkedTarget[]; onReady: (editor: Editor | null) => void }) {
   const editor = useEditor({
-    extensions: [StarterKit.configure({ link: { openOnClick: false } }), InkImage, CorrectionLayer],
+    extensions: [StarterKit.configure({ link: { openOnClick: false } }), InkImage, CorrectionLayer, ReviewChecks, TextStyle, Highlight],
     content: review.snapshot,
     editable: false,
     immediatelyRender: false,
@@ -353,6 +397,8 @@ function ReviewedDocument({ review }: { review: Review }) {
   useEffect(() => {
     if (editor) editor.view.dispatch(editor.state.tr.setMeta(correctionKey, review.corrections));
   }, [editor, review]);
+  useEffect(() => { if (editor) editor.view.dispatch(editor.state.tr.setMeta(reviewMarkerKey, targets)); }, [editor, targets]);
+  useEffect(() => { onReady(editor); return () => onReady(null); }, [editor, onReady]);
   return <EditorContent editor={editor} />;
 }
 

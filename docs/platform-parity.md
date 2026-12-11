@@ -6,19 +6,19 @@ The current delivery is the browser app. Desktop and mobile should share the sam
 
 | Area | Desktop browser | Mobile/tablet browser |
 | --- | --- | --- |
-| Writing | Rich text, Markdown shortcuts, native undo/redo, Ctrl/Cmd shortcuts | The same document and formatting controls, with touch selection and the system keyboard |
+| Writing | Markdown typing; formatting popup on text selection, native undo/redo | The same document and selected-text controls, with touch selection and the system keyboard |
 | Japanese input | Native IME; composing text must not trigger slash commands | Native Japanese keyboard/IME; conversion, prediction and selection must remain under the keyboard's control |
 | Pen input | Deferred; typing is the current input flow | Deferred; existing ink records remain readable |
-| Review | Mark a saved snapshot, then request a teacher review separately | The same mark and immutable submitted version |
+| Review | Select a passage, mark it contextually, show a margin check; immutable context | The same passage target and saved submission |
 | Corrections | Original text, red marks and linked explanations in the same page | The same information; explanations may flow below the writing when width is limited |
-| Copy | Rich HTML when the browser permits it; plain text fallback | The same content, subject to browser clipboard permissions |
+| Copy | Right-click copy/paste and Copy without corrections; selected rich HTML with plain fallback | The same selected content, subject to browser clipboard permissions and native text menus |
 | Teacher pages | Readable and searchable; student edits rejected | Identical permissions, including sources and page organization |
-| Sources | Toggle the side panel while retaining the writing session | Open a compact panel without losing the writing session |
+| Sources | Right-edge tab/drawer, hover or click/focus | Tap the right-edge tab; keep writing state intact |
 | Offline | Local writing and queued changes; reconnect to sync | The same local data and conflict-preservation rules |
 
 Pen and stylus input is deferred at the learner's request. Handwritten typefaces are a visual treatment for typed text. Existing ink blocks remain readable. Native system handwriting keyboards may still enter ordinary text where supported by the operating system.
 
-“Copy my writing” exports only the current document. “Copy with corrections” preserves the submitted words, changes and teacher explanations. If writing changed after that review, the export labels current writing and the reviewed version separately. It never silently discards later edits or applies an old correction to a new sentence.
+“Copy without corrections” exports the selected original text. Standard copying includes the selected words, changes and associated teacher explanations when viewing a matching review. It never includes neighboring unselected original text or attaches stale corrections to changed writing. A whole-page export can label current and reviewed versions separately when necessary.
 
 The writing editor remains mounted when viewing a reviewed snapshot so its undo history survives that switch. Both views use the same handwriting typography and ruled-paper layout. Latin and Japanese text need suitable local font coverage; an offline visit must not fall back to a different line rhythm because a remote font is unavailable. Slash-command handling ignores composition events and IME key code 229. Its focused editor exposes the active command to assistive technology. Document serialization is deferred briefly and flushed on blur, page switches, page hiding and explicit review/copy actions.
 
@@ -33,4 +33,4 @@ The writing editor remains mounted when viewing a reviewed snapshot so its undo 
 - Return corrections, change the current writing, switch between versions and copy both ways. Confirm the original and teacher explanations remain intact.
 - Attempt student writes to teacher content, sources and hierarchy through the API; the server must reject them regardless of visible controls.
 
-Seven editor/clipboard domain tests currently cover original and annotated copying, safe rich content, UTF-16 anchors, changed writing and review selection independent of server ordering. Browser interaction, real-device IME, stylus hardware and operating-system installation checks remain separate verification steps. A responsive viewport check alone does not establish those capabilities.
+Domain tests cover selected and whole-document copying, safe rich content, UTF-16 anchors, review targets, changed writing, compatible passage reviews and formatting. Browser checks verify the actual interaction paths separately. Real-device IME, stylus hardware and operating-system installation checks remain separate verification steps. A responsive viewport check alone does not establish those capabilities.

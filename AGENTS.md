@@ -2,7 +2,7 @@
 
 This is the browser-first study notebook application. The surrounding Japanese practice program is a separate service; never edit its state, personalities, logs or automations from app work.
 
-Keep original learner writing intact. Reviews annotate immutable submitted snapshots. Teacher notes and their sources are student-read-only, enforced by server permissions. Only the teacher API/MCP credential may write teacher pages or correction results. Never place it in browser code or Git.
+Keep original learner writing intact. Reviews annotate selected passages in immutable submitted snapshots; review only the marked target, with the rest of the snapshot supplying context. Teacher notes and their sources are student-read-only, enforced by server permissions. Only the teacher API/MCP credential may write teacher pages or correction results. Never place it in browser code or Git.
 
 Do not fabricate learner prose, errors, proficiency or past reviews. The pilot transcript is unverified ASR, and is source material rather than learner writing. No OpenAI API key is configured; marking a page is a queue operation, not an AI call.
 

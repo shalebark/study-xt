@@ -81,7 +81,7 @@
   },
   {
     "name": "review_page",
-    "description": "TEACHER CREDENTIAL REQUIRED. Add inline corrections to a marked snapshot. Offsets are JavaScript UTF-16 code units in snapshotText. Quote must match exactly. Never replace learner writing. A local credentialed MCP bridge supports writes.",
+    "description": "TEACHER CREDENTIAL REQUIRED. Correct only the marked review.target passage; a full immutable snapshot supplies context. Legacy submissions without target allow whole-page corrections. Offsets are JavaScript UTF-16 code units in snapshotText. Quote must match exactly. Never replace learner writing. Use the credentialed teacher MCP bridge.",
     "inputSchema": {
       "type": "object",
       "properties": {

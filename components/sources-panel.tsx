@@ -19,7 +19,6 @@ export default function SourcesPanel({page,readOnly,onChange,onClose}:{page:Page
   const fileInput=useRef<HTMLInputElement>(null);const audio=useRef<HTMLAudioElement>(null);const closeButton=useRef<HTMLButtonElement>(null);
   const source=page.sources.find(s=>s.id===activeId)??page.sources[0];
   const assetSource=source?.type==="text"&&source.segments?.length?page.sources.find(s=>s.type==="audio")??source:source;
-  useEffect(()=>{if(window.matchMedia("(max-width: 950px)").matches)closeButton.current?.focus();},[]);
   useEffect(()=>{setActiveId(page.sources[0]?.id??null);setQuery("");setAdding(false);setError(null);},[page.id]);
   useEffect(()=>{
     let disposed=false;let objectUrl:string|undefined;

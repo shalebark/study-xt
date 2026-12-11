@@ -1,15 +1,22 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
-import { newPage, validateParent, type DocNode, type Page, type Source } from './model.ts';
+import { documentText, newPage, validateParent, validateReviewTarget, type DocNode, type Page, type ReviewTarget, type Source } from './model.ts';
 
 export type SaveStatus = 'saved' | 'saving' | 'offline' | 'syncing' | 'error';
+export interface PendingReviewTarget {
+  pageId: string;
+  reviewId: string;
+  target: ReviewTarget;
+  snapshot: DocNode;
+}
 export interface NotebookSnapshot {
   pages: Page[];
   ready: boolean;
   status: SaveStatus;
   message: string | null;
   pendingReviews: string[];
+  pendingReviewTargets: PendingReviewTarget[];
   userId: string | null;
 }
 export interface LocalPage {
@@ -23,6 +30,7 @@ export interface ReviewJob {
   pageId: string;
   snapshot: DocNode;
   sources: Source[];
+  target?: ReviewTarget;
   createdAt: number;
 }
 export interface NotebookPersistence {
@@ -48,7 +56,7 @@ export class NotebookHttpError extends Error {
 }
 
 const initialSnapshot: NotebookSnapshot = {
-  pages: [], ready: false, status: 'saving', message: null, pendingReviews: [], userId: null,
+  pages: [], ready: false, status: 'saving', message: null, pendingReviews: [], pendingReviewTargets: [], userId: null,
 };
 const copy = <T,>(value: T): T => structuredClone(value);
 const sourceSignature = (sources: Source[]) => JSON.stringify(sources.map(({ localBlobId: _local, ...s }) => s));
@@ -107,6 +115,7 @@ export class NotebookEngine {
       ...this.snapshot,
       pages: Array.from(this.records.values(), r => r.page),
       pendingReviews: [...new Set(Array.from(this.reviews.values(), r => r.pageId))],
+      pendingReviewTargets: [...this.reviews.values()].flatMap(r => r.target ? [{ pageId: r.pageId, reviewId: r.id, target: r.target, snapshot: r.snapshot }] : []),
       ...patch,
     };
     this.listeners.forEach(listener => listener());
@@ -165,7 +174,7 @@ export class NotebookEngine {
       // Reconcile before conflict handling can move a queued job to a copy.
       for (const review of page.reviews) {
         const queued = this.reviews.get(review.id);
-        if (queued?.pageId === page.id && JSON.stringify(queued.snapshot) === JSON.stringify(review.snapshot) && sourceSignature(queued.sources) === sourceSignature(review.sources)) {
+        if (queued?.pageId === page.id && JSON.stringify(queued.snapshot) === JSON.stringify(review.snapshot) && sourceSignature(queued.sources) === sourceSignature(review.sources) && JSON.stringify(queued.target??null) === JSON.stringify(review.target??null)) {
           this.reviews.delete(queued.id);
           await this.persist(this.persistence.deleteReview(userId, queued.id));
         }
@@ -260,17 +269,18 @@ export class NotebookEngine {
     }
     this.queueSync();
   }
-  async mark(id: string): Promise<void> {
+  async mark(id: string, target?: ReviewTarget): Promise<void> {
     const userId = this.requireUser();
     const page = this.getPage(id);
     if (!page || page.section !== 'student' || page.archived) throw new Error('Only an active student page can be marked for review.');
     const snapshot = copy(page.content);
     const sources = copy(page.sources);
-    const sameSubmission = (r: { snapshot: DocNode; sources: Source[] }) => JSON.stringify(r.snapshot) === JSON.stringify(snapshot) && sourceSignature(r.sources) === sourceSignature(sources);
+    const selected = target === undefined ? undefined : validateReviewTarget(documentText(snapshot), target);
+    const sameSubmission = (r: { snapshot: DocNode; sources: Source[]; target?: ReviewTarget }) => JSON.stringify(r.snapshot) === JSON.stringify(snapshot) && sourceSignature(r.sources) === sourceSignature(sources) && JSON.stringify(r.target??null) === JSON.stringify(selected??null);
     if ([...this.reviews.values()].some(r => r.pageId === id && sameSubmission(r)) || page.reviews.some(r => r.status === 'marked' && sameSubmission(r))) {
-      this.publish({ message: 'This version is already marked for review.' }); return;
+      this.publish({ message: selected ? 'This passage is already marked for review.' : 'This version is already marked for review.' }); return;
     }
-    const job: ReviewJob = { id: crypto.randomUUID(), pageId: id, snapshot, sources, createdAt: Date.now() };
+    const job: ReviewJob = { id: crypto.randomUUID(), pageId: id, snapshot, sources, ...(selected ? {target:selected} : {}), createdAt: Date.now() };
     this.reviews.set(job.id, job);
     this.publish({ status: this.settledStatus(), message: this.online() ? reviewQueuedOnline : reviewQueuedOffline });
     await this.persist(this.persistence.putReview(userId, copy(job)));
@@ -498,7 +508,7 @@ const transport: NotebookTransport = {
     body: JSON.stringify({ baseRevision, title: page.title, parentId: page.parentId, content: page.content, sources: page.sources, archived: page.archived }),
   })).page,
   review: async (pageId, job) => (await request<{ page: Page }>(`/api/pages/${encodeURIComponent(pageId)}/reviews`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: job.id, snapshot: job.snapshot, sources: job.sources }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: job.id, snapshot: job.snapshot, sources: job.sources, ...(job.target ? {target:job.target} : {}) }),
   })).page,
   upload: (blob, source, blobId) => request('/api/uploads', {
     method: 'POST', headers: { 'Content-Type': source.mime || blob.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(source.title), 'X-Upload-Id': blobId }, body: blob,
@@ -512,6 +522,12 @@ export function initializeNotebook(): Promise<void> {
     window.addEventListener('online', () => { void notebook.sync(); });
     window.addEventListener('offline', () => { void notebook.sync(); });
     window.addEventListener('focus', () => { void notebook.sync(); });
+    // Teacher edits arrive from another client. Refresh an idle, visible
+    // notebook without coupling network requests to the writing hot path.
+    // Error/offline/saving states keep their existing retry/backoff behavior.
+    window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine && notebook.getSnapshot().status === 'saved') void notebook.sync();
+    }, 15_000);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') void notebook.sync();
       else window.dispatchEvent(new Event('notebook:flush-editor'));
@@ -523,7 +539,7 @@ export function useNotebook(): NotebookSnapshot { return useSyncExternalStore(no
 export const getPage = (id: string): Page | undefined => notebook.getPage(id);
 export const createPage = (parentId: string | null = null): Promise<Page> => notebook.create(parentId);
 export const updatePage = (id: string, patch: Parameters<NotebookEngine['update']>[1]): Promise<void> => notebook.update(id, patch);
-export const markForReview = (id: string): Promise<void> => notebook.mark(id);
+export const markForReview = (id: string, target?: ReviewTarget): Promise<void> => notebook.mark(id, target);
 export const syncNow = (): Promise<void> => notebook.sync();
 export const addBlob = (file: Blob): Promise<string> => notebook.addBlob(file);
 export const getBlob = (id: string): Promise<Blob | undefined> => notebook.getBlob(id);

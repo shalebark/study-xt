@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clipboardContents, documentHtml, latestCompletedReview } from '../lib/clipboard.ts';
+import { clipboardContents, documentHtml, latestCompletedReview, combinedCompletedReview } from '../lib/clipboard.ts';
 import { documentText, textDocument, type Correction, type Page } from '../lib/model.ts';
 
 function reviewedPage(text: string, corrections: Correction[]): Page {
@@ -77,4 +77,73 @@ test('the latest submitted completed review is selected regardless of server arr
     assert.match(copied.text, /Newest submission review\./);
     assert.doesNotMatch(copied.text, /An older review finished later|Not reviewed yet/);
   }
+});
+
+test('selected copy includes only the chosen original text and overlapping corrections', () => {
+  const page = reviewedPage('Keep 私は猫が好き。 outside', [
+    {id:'c1',start:7,end:8,quote:'猫',replacement:'犬',explanation:'Only this selected comment.'},
+    {id:'c2',start:13,end:20,quote:'outside',replacement:'elsewhere',explanation:'This must not leak.'},
+  ]);
+  const plain=clipboardContents(page,false,{start:5,end:12});
+  assert.equal(plain.text,'私は猫が好き。');assert.doesNotMatch(plain.html,/Keep|outside|Teacher/);
+  const annotated=clipboardContents(page,true,{start:5,end:12});
+  assert.match(annotated.text,/私は猫 → 犬/);assert.match(annotated.html,/<del[^>]*>猫<\/del>/);
+  assert.doesNotMatch(annotated.text,/Keep|outside|must not leak|Teacher’s note/);
+});
+
+test('selection across paragraphs preserves UTF-16 text and inline formatting',()=>{
+  const page=reviewedPage('🙂猫\n\n次の行です。',[]);
+  page.content.content![1].content![0].marks=[{type:'bold'}];page.reviews=[];
+  const copied=clipboardContents(page,false,{start:2,end:8});
+  assert.equal(copied.text,'猫\n\n次の行');assert.match(copied.html,/<p>猫<\/p><p><strong>次の行<\/strong><\/p>/);
+});
+
+test('selected styled text preserves safe colors, size and highlight without CSS injection',()=>{
+  const doc=textDocument('safe');
+  doc.content![0].content![0].marks=[{type:'textStyle',attrs:{color:'#345678',fontSize:'24px'}},{type:'highlight',attrs:{color:'#fff1ab'}},{type:'underline'}];
+  const html=documentHtml(doc,[],{start:1,end:3});
+  assert.match(html,/color:#345678;font-size:24px/);assert.match(html,/background-color:#fff1ab/);assert.match(html,/<u>/);assert.match(html,/>af</);
+  doc.content![0].content![0].marks=[{type:'textStyle',attrs:{color:'red;background:url(bad)',fontSize:'100px'}},{type:'highlight',attrs:{color:'url(bad)'}}];
+  assert.doesNotMatch(documentHtml(doc),/style|url|100px/);
+});
+
+test('partial correction selections do not copy neighboring original words',()=>{
+  const page=reviewedPage('before testing after',[{id:'c',start:7,end:14,quote:'testing',replacement:'checking',explanation:'A word correction.'}]);
+  const copy=clipboardContents(page,true,{start:9,end:14});
+  assert.match(copy.text,/sting → checking/);assert.doesNotMatch(copy.text,/before|after|testing/);assert.doesNotMatch(copy.html,/before|after/);
+});
+
+test('stale reviewed text is not attached to a current selected passage',()=>{
+  const page=reviewedPage('old text',[{id:'c',start:0,end:3,quote:'old',replacement:'older',explanation:'Old comment.'}]);
+  page.content=textDocument('new text');
+  assert.deepEqual(clipboardContents(page,true,{start:0,end:3}),{text:'new',html:'<p>new</p>'});
+});
+
+test('compatible passage reviews combine, and newer overlapping edits win',()=>{
+  const page=reviewedPage('猫と犬',[{id:'c',start:0,end:1,quote:'猫',replacement:'ねこ',explanation:'First passage.'}]);
+  const old=page.reviews[0];
+  old.target={start:0,end:1,quote:'猫'};
+  page.reviews=[old,{...old,id:'second',submittedAt:2,target:{start:2,end:3,quote:'犬'},corrections:[{id:'c',start:2,end:3,quote:'犬',replacement:'いぬ',explanation:'Second passage.'}]},{...old,id:'newest',submittedAt:3,corrections:[{id:'c',start:0,end:1,quote:'猫',replacement:'ネコ',explanation:'Latest correction.'}]}];
+  const combined=combinedCompletedReview(page)!;assert.equal(combined.corrections.length,2);assert.equal(combined.corrections[0].replacement,'ネコ');assert.notEqual(combined.corrections[0].id,combined.corrections[1].id);
+  const copy=clipboardContents(page,true);assert.match(copy.text,/ネコ/);assert.match(copy.text,/いぬ/);assert.doesNotMatch(copy.text,/First passage/);
+});
+
+test('terminal insertion at a copied passage boundary retains the correction',()=>{
+  const page=reviewedPage('猫が好き',[{id:'c',start:4,end:4,quote:'',replacement:'。',explanation:'Sentence punctuation.'}]);
+  const copy=clipboardContents(page,true,{start:0,end:4});
+  assert.match(copy.text,/猫が好き\[insert: 。\]/);assert.match(copy.html,/<ins[^>]*>。<\/ins>/);assert.match(copy.text,/Sentence punctuation/);
+});
+
+test('selected HTML omits horizontal rules outside the selected text',()=>{
+  const doc={type:'doc',content:[textDocument('before').content![0],{type:'horizontalRule'},textDocument('selected').content![0],{type:'horizontalRule'},textDocument('after').content![0]]};
+  assert.equal(documentHtml(doc,[],{start:8,end:16}),'<p>selected</p>');
+  assert.match(documentHtml(doc,[],{start:0,end:16}),/<hr>/);
+});
+
+test('a clean newer review supersedes older corrections and notes in its target',()=>{
+  const page=reviewedPage('猫と犬',[{id:'c',start:0,end:1,quote:'猫',replacement:'犬',explanation:'Older correction.'}]);
+  page.reviews[0].target={start:0,end:1,quote:'猫'};
+  page.reviews.push({...page.reviews[0],id:'clean',submittedAt:2,corrections:[],summary:'No corrections this time.'});
+  const combined=combinedCompletedReview(page)!;assert.deepEqual(combined.corrections,[]);
+  const copied=clipboardContents(page,true);assert.match(copied.text,/No corrections this time/);assert.doesNotMatch(copied.text,/Older correction|Review of the submitted/);
 });

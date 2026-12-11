@@ -26,6 +26,11 @@ export interface Correction {
   explanation: string;
   category?: string;
 }
+export interface ReviewTarget {
+  start: number;
+  end: number;
+  quote: string;
+}
 export interface Review {
   id: string;
   status: 'marked' | 'reviewed';
@@ -35,6 +40,7 @@ export interface Review {
   snapshotText: string;
   snapshotHash: string;
   sources: Source[];
+  target?: ReviewTarget;
   corrections: Correction[];
   summary?: string;
 }
@@ -76,7 +82,19 @@ export function textDocument(text: string): DocNode {
 export function newPage(section: Section = 'student', parentId: string | null = null): Page {
   return { id: crypto.randomUUID(), section, parentId, title: 'Untitled', content: emptyDocument(), sources: [], reviews: [], revision: 0, updatedAt: Date.now(), archived: false };
 }
-export function validateCorrections(text: string, corrections: Correction[]): void {
+export function validateReviewTarget(text: string, value: unknown): ReviewTarget {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Select a passage to mark for review.');
+  const target = value as Record<string, unknown>;
+  if (Object.keys(target).some(key => !['start', 'end', 'quote'].includes(key))) throw new Error('Review targets contain only start, end, and quote.');
+  const { start, end, quote } = target;
+  if (typeof start !== 'number' || typeof end !== 'number' || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > text.length) throw new Error('Review selection offsets are invalid. Use UTF-16 offsets.');
+  if (typeof quote !== 'string' || !quote.trim() || text.slice(start, end) !== quote) throw new Error('Review selection does not match the submitted writing. Select the passage again.');
+  const splitsSurrogate = (at: number) => at > 0 && at < text.length && /[\uD800-\uDBFF]/.test(text.charAt(at - 1)) && /[\uDC00-\uDFFF]/.test(text.charAt(at));
+  if (splitsSurrogate(start) || splitsSurrogate(end)) throw new Error('Review selection must contain complete characters.');
+  return { start, end, quote };
+}
+export function validateCorrections(text: string, corrections: Correction[], target?: ReviewTarget): void {
+  if (target) validateReviewTarget(text, target);
   if (corrections.length > 250) throw new Error('Too many corrections in one review.');
   if (corrections.some(c => !c || typeof c !== 'object')) throw new Error('Corrections must be objects.');
   let previousEnd = -1;
@@ -87,6 +105,7 @@ export function validateCorrections(text: string, corrections: Correction[]): vo
     ids.add(c.id);
     if (!Number.isInteger(c.start) || !Number.isInteger(c.end) || c.start < 0 || c.end < c.start || c.end > text.length) throw new Error('Correction offsets are invalid. Use UTF-16 offsets.');
     if (text.slice(c.start, c.end) !== c.quote) throw new Error('Correction quote does not match the submitted snapshot.');
+    if (target && (c.start < target.start || c.end > target.end)) throw new Error('Corrections must stay within the selected review passage.');
     if (c.start < previousEnd) throw new Error('Corrections must not overlap.');
     if (typeof c.replacement !== 'string' || typeof c.explanation !== 'string') throw new Error('A correction needs a replacement and explanation.');
     if (c.replacement.length > 10000 || c.explanation.length > 20000) throw new Error('Correction text is too long.');

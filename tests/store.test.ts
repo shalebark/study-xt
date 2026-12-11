@@ -50,7 +50,7 @@ class MemoryServer implements NotebookTransport {
     this.reviewCalls++;
     const current = this.pages.get(pageId)!;
     if (!current.reviews.some(r => r.id === job.id)) {
-      current.reviews.push({ id: job.id, status: 'marked', submittedAt: Date.now(), snapshot: clone(job.snapshot), snapshotText: documentText(job.snapshot), snapshotHash: await hashDocument(job.snapshot), sources: clone(job.sources), corrections: [] });
+      current.reviews.push({ id: job.id, status: 'marked', submittedAt: Date.now(), snapshot: clone(job.snapshot), snapshotText: documentText(job.snapshot), snapshotHash: await hashDocument(job.snapshot), sources: clone(job.sources), ...(job.target ? {target:clone(job.target)} : {}), corrections: [] });
     }
     if (this.loseReviewResponse) { this.loseReviewResponse = false; throw new TypeError('Response connection lost'); }
     return clone(current);
@@ -317,4 +317,45 @@ test('an explicit authentication failure hides cached pages and clears offline a
   assert.equal(engine.getSnapshot().pages.length, 0);
   assert.equal(storage.user, null);
   assert.equal(engine.getSnapshot().status, 'error');
+});
+
+test('distinct selected passages queue separately and survive offline reload and acknowledgment',async()=>{
+  const page=existingPage('日本語😀を勉強する。');
+  const {engine,storage,server,setOnline}=setup([page]);
+  await engine.initialize();setOnline(false);
+  const first={start:0,end:3,quote:'日本語'},second={start:3,end:5,quote:'😀'};
+  await engine.mark(page.id,first);await engine.mark(page.id,first);await engine.mark(page.id,second);
+  assert.equal(storage.reviews.size,2);
+  assert.equal(engine.getSnapshot().pendingReviewTargets.length,2);
+  assert.deepEqual(engine.getSnapshot().pendingReviewTargets.map(r=>r.target),[first,second]);
+  const reloaded=new NotebookEngine(storage,server,{online:()=>false,autoSync:false});
+  await reloaded.initialize();
+  assert.deepEqual(reloaded.getSnapshot().pendingReviewTargets.map(r=>r.target),[first,second]);
+  setOnline(true);await engine.sync();
+  assert.equal(engine.getSnapshot().pendingReviewTargets.length,0);
+  assert.deepEqual(server.pages.get(page.id)!.reviews.map(r=>r.target),[first,second]);
+  await engine.mark(page.id,second);assert.equal(server.reviewCalls,2);
+});
+
+test('selected target survives immutable snapshot, device conflict, and lost-response retries',async()=>{
+  const page=existingPage('日本語😀を勉強する。');
+  const {engine,server,setOnline}=setup([page]);await engine.initialize();setOnline(false);
+  const target={start:3,end:5,quote:'😀'};
+  await engine.mark(page.id,target);
+  await engine.update(page.id,{content:textDocument('この端末で書き足す。')});
+  server.pages.set(page.id,{...page,revision:2,content:textDocument('別の端末の文。')});
+  setOnline(true);server.loseReviewResponse=true;await engine.sync();await engine.sync();
+  const preserved=engine.getSnapshot().pages.find(p=>p.id!==page.id)!;
+  assert.equal(preserved.reviews.length,1);
+  assert.deepEqual(preserved.reviews[0].target,target);
+  assert.equal(preserved.reviews[0].snapshotText,'日本語😀を勉強する。');
+  assert.equal(engine.getSnapshot().pendingReviewTargets.length,0);
+});
+
+test('marking validates selected quote against the latest flushed writing',async()=>{
+  const page=existingPage('日本語😀です。');const {engine,storage}=setup([page]);await engine.initialize();
+  await assert.rejects(engine.mark(page.id,{start:0,end:3,quote:'古い文'}),/does not match/);
+  await assert.rejects(engine.mark(page.id,{start:3,end:4,quote:'\ud83d'}),/complete characters/);
+  assert.equal(storage.reviews.size,0);
+  assert.equal(engine.getSnapshot().pendingReviewTargets.length,0);
 });

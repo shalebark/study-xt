@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { handleApi, handleMcp, allPages, runTool, hasTeacherAccess, toolsList, type NotebookEnv } from '../lib/server.ts';
-import { textDocument, documentText, hashDocument, validateCorrections } from '../lib/model.ts';
+import { handleApi, handleMcp, allPages, runTool, hasTeacherAccess, toolsList, validateDocument, type NotebookEnv } from '../lib/server.ts';
+import { textDocument, documentText, hashDocument, validateCorrections, validateReviewTarget, type DocNode } from '../lib/model.ts';
 function setup() {
   const sqlite=new DatabaseSync(':memory:');
-  for (const name of ['0000_notebook.sql','0001_hierarchy.sql']) sqlite.exec(readFileSync(new URL(`../drizzle/${name}`,import.meta.url),'utf8'));
+  for (const name of ['0000_notebook.sql','0001_hierarchy.sql','0002_review_targets.sql']) sqlite.exec(readFileSync(new URL(`../drizzle/${name}`,import.meta.url),'utf8'));
   const DB={prepare(sql:string) {const stmt=sqlite.prepare(sql);let values:unknown[]=[];const api={bind(...args:unknown[]) {values=args;return api;},async first() {return stmt.get(...values as never[])??null;},async all() {return {results:stmt.all(...values as never[])};},async run() {const result=stmt.run(...values as never[]);return {meta:{changes:Number(result.changes)}};}};return api;}};
   const env={DB,TEACHER_TOKEN:'test-only-teacher-credential'} as unknown as NotebookEnv;
   async function request(path:string,method='GET',value?:unknown,teacher=false) {
@@ -78,4 +78,63 @@ test('correction validation rejects overlaps and unmatched quotes',()=>{
 });
 test('stdio MCP catalog matches the server tool schemas',()=>{
   assert.deepEqual(JSON.parse(readFileSync(new URL('../lib/mcp-tools.json',import.meta.url),'utf8')),toolsList);
+});
+
+test('selection submissions retain full context, round-trip their target, and include target in retry identity',async()=>{
+  const {request,env}=setup();
+  const snapshot=textDocument('日本語😀を勉強する。別の文。');
+  const text=documentText(snapshot);
+  await request('/api/pages/selected','PUT',payload(text));
+  const start=text.indexOf('勉強');
+  const target={start,end:start+2,quote:'勉強'};
+  const submission={id:'selected-r1',snapshot,sources:[],target};
+  assert.equal((await request('/api/pages/selected/reviews','POST',submission)).status,200);
+  assert.equal((await request('/api/pages/selected/reviews','POST',submission)).status,200);
+  const other={start:0,end:3,quote:'日本語'};
+  assert.equal((await request('/api/pages/selected/reviews','POST',{...submission,target:other})).status,409);
+  assert.equal((await request('/api/pages/selected/reviews','POST',{...submission,id:'selected-r2',target:other})).status,200);
+  const page=(await allPages(env)).find(p=>p.id==='selected')!;
+  assert.equal(page.reviews.length,2);
+  assert.deepEqual(page.reviews.find(r=>r.id==='selected-r1')!.target,target);
+  assert.equal(page.reviews[0].snapshotText,text);
+  const queue=await runTool(env,'list_review_queue',{},false) as {review:{target:unknown}}[];
+  assert.equal(queue.length,2);
+  assert.ok(queue.some(item=>JSON.stringify(item.review.target)===JSON.stringify(target)));
+});
+
+test('teacher corrections cannot escape a selected passage while legacy reviews stay readable',async()=>{
+  const {request,env}=setup();
+  const snapshot=textDocument('趣味は読書です。別の文。'),text=documentText(snapshot);
+  await request('/api/pages/selected','PUT',payload(text));
+  const start=text.indexOf('読書'),target={start,end:start+2,quote:'読書'};
+  await request('/api/pages/selected/reviews','POST',{id:'selected-r',snapshot,sources:[],target});
+  const review=(await allPages(env)).find(p=>p.id==='selected')!.reviews[0];
+  const args={pageId:'selected',reviewId:review.id,snapshotHash:review.snapshotHash};
+  await assert.rejects(()=>runTool(env,'review_page',{...args,corrections:[{id:'outside',start:0,end:2,quote:'趣味',replacement:'x',explanation:'Test fixture.'}]},true),/within the selected/);
+  await runTool(env,'review_page',{...args,corrections:[{id:'inside',start,end:start+2,quote:'読書',replacement:'料理',explanation:'Test fixture.'}]},true);
+  const page=(await allPages(env)).find(p=>p.id==='selected')!;
+  assert.equal(documentText(page.content),text);
+  assert.deepEqual(page.reviews[0].target,target);
+  await request('/api/pages/selected/reviews','POST',{id:'legacy-r',snapshot,sources:[]});
+  assert.equal((await allPages(env)).find(p=>p.id==='selected')!.reviews.find(r=>r.id==='legacy-r')!.target,undefined);
+});
+
+test('review selections reject stale quotes, empty ranges, and split UTF-16 characters',async()=>{
+  const {request}=setup();
+  const snapshot=textDocument('日本語😀です。'),text=documentText(snapshot);
+  await request('/api/pages/selected','PUT',payload(text));
+  const emoji=text.indexOf('😀');
+  for (const target of [{start:0,end:1,quote:'違う'},{start:0,end:0,quote:''},{start:emoji,end:emoji+1,quote:text.slice(emoji,emoji+1)},{start:0,end:text.length+1,quote:text}]) {
+    assert.equal((await request('/api/pages/selected/reviews','POST',{id:crypto.randomUUID(),snapshot,sources:[],target})).status,400);
+  }
+  assert.deepEqual(validateReviewTarget(text,{start:emoji,end:emoji+2,quote:'😀'}),{start:emoji,end:emoji+2,quote:'😀'});
+});
+
+test('selected text styles accept only bounded font sizes and literal hex colors',()=>{
+  const styled=(type:string,attrs:Record<string,unknown>):DocNode=>({type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'日本語',marks:[{type,attrs}]}]}]});
+  assert.doesNotThrow(()=>validateDocument(styled('textStyle',{color:'#aabbCC',fontSize:'22px'})));
+  assert.doesNotThrow(()=>validateDocument(styled('textStyle',{color:null,fontSize:null})));
+  assert.doesNotThrow(()=>validateDocument(styled('highlight',{color:'#ffe8a1'})));
+  for (const attrs of [{color:'red'},{color:'url(https://evil.test)'},{color:'#abc'},{fontSize:'100px'},{fontSize:'22px;position:fixed'},{fontSize:'12px'},{style:'background:red'}]) assert.throws(()=>validateDocument(styled('textStyle',attrs)));
+  assert.throws(()=>validateDocument(styled('highlight',{color:'#ffe8a1',fontSize:'22px'})));
 });

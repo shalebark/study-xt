@@ -1,9 +1,9 @@
-import { documentText, emptyDocument, hashDocument, textDocument, validateCorrections, validateParent, type Page, type Review, type Source, type DocNode, type Correction } from './model.ts';
+import { documentText, emptyDocument, hashDocument, textDocument, validateCorrections, validateParent, validateReviewTarget, type Page, type Review, type Source, type DocNode, type Correction } from './model.ts';
 
 export interface NotebookEnv { DB: D1Database; BUCKET: R2Bucket; TEACHER_TOKEN?: string; NOTEBOOK_LOCAL_PREVIEW?: string }
 class HttpError extends Error { status:number; details:Record<string,unknown>; constructor(status: number, message: string, details: Record<string, unknown> = {}) { super(message); this.status=status; this.details=details; } }
 type Row = { id: string; parent_id: string | null; section: 'student' | 'teacher'; title: string; content: string; sources: string; revision: number; updated_at: number; archived: number };
-type ReviewRow = { id: string; page_id: string; status: 'marked' | 'reviewed'; snapshot: string; snapshot_text: string; snapshot_hash: string; sources: string; corrections: string; submitted_at: number; completed_at: number | null; summary: string | null };
+type ReviewRow = { id: string; page_id: string; status: 'marked' | 'reviewed'; snapshot: string; snapshot_text: string; snapshot_hash: string; sources: string; corrections: string; submitted_at: number; completed_at: number | null; summary: string | null; target: string | null };
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 function fail(status: number, message: string): never { throw new HttpError(status, message); }
 const isId = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
@@ -48,7 +48,14 @@ export function validateDocument(value: unknown): DocNode {
       if (!Array.isArray(n.marks)) fail(400, 'Invalid marks.');
       for (const raw of n.marks) {
         const mark = object(raw);
-        if (!['bold','italic','strike','underline','code','link'].includes(String(mark.type))) fail(400, 'Unsupported text formatting.');
+        if (!['bold','italic','strike','underline','code','link','textStyle','highlight'].includes(String(mark.type))) fail(400, 'Unsupported text formatting.');
+        if (mark.type === 'textStyle' || mark.type === 'highlight') {
+          const attrs = object(mark.attrs ?? {});
+          const allowed = mark.type === 'textStyle' ? ['color', 'fontSize'] : ['color'];
+          if (Object.keys(attrs).some(key => !allowed.includes(key))) fail(400, 'Unsupported text style attribute.');
+          if (attrs.color !== undefined && attrs.color !== null && (typeof attrs.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(attrs.color))) fail(400, 'Text colors must be six-digit hex values.');
+          if (attrs.fontSize !== undefined && attrs.fontSize !== null && (typeof attrs.fontSize !== 'string' || !/^(1[4-9]|2[0-9]|3[0-6])px$/.test(attrs.fontSize))) fail(400, 'Font size must be an integer from 14px to 36px.');
+        }
         if (mark.type === 'link') {
           const href = String(object(mark.attrs).href ?? '');
           if (!/^(https?:\/\/|mailto:|#|\/)/i.test(href) || href.startsWith('//')) fail(400, 'Unsafe link.');
@@ -75,7 +82,7 @@ export function validateSources(value: unknown): Source[] {
     return s as unknown as Source;
   });
 }
-const parseReview = (r: ReviewRow): Review => ({ id:r.id, status:r.status, snapshot:JSON.parse(r.snapshot), snapshotText:r.snapshot_text, snapshotHash:r.snapshot_hash, sources:JSON.parse(r.sources), corrections:JSON.parse(r.corrections), submittedAt:r.submitted_at, ...(r.completed_at ? {completedAt:r.completed_at} : {}), ...(r.summary ? {summary:r.summary} : {}) });
+const parseReview = (r: ReviewRow): Review => ({ id:r.id, status:r.status, snapshot:JSON.parse(r.snapshot), snapshotText:r.snapshot_text, snapshotHash:r.snapshot_hash, sources:JSON.parse(r.sources), corrections:JSON.parse(r.corrections), submittedAt:r.submitted_at, ...(r.target ? {target:JSON.parse(r.target)} : {}), ...(r.completed_at ? {completedAt:r.completed_at} : {}), ...(r.summary ? {summary:r.summary} : {}) });
 const parsePage = (r: Row, reviews: ReviewRow[]): Page => ({ id:r.id, parentId:r.parent_id, section:r.section, title:r.title, content:JSON.parse(r.content), sources:JSON.parse(r.sources), revision:r.revision, updatedAt:r.updated_at, archived:Boolean(r.archived), reviews:reviews.filter(v=>v.page_id===r.id).map(parseReview) });
 export async function allPages(env: NotebookEnv): Promise<Page[]> {
   const [rows,reviews] = await Promise.all([env.DB.prepare('SELECT * FROM pages ORDER BY updated_at DESC').all<Row>(),env.DB.prepare('SELECT * FROM reviews ORDER BY submitted_at DESC, id').all<ReviewRow>()]);
@@ -124,19 +131,23 @@ export async function saveStudentPage(env: NotebookEnv, id: string, value: Recor
   return pageById(env,id);
 }
 async function markReview(env: NotebookEnv, pageId: string, value: Record<string, unknown>) {
-  if (Object.keys(value).some(k=>!['id','snapshot','sources'].includes(k))) fail(403, 'A student can submit writing, but cannot supply review results.');
+  if (Object.keys(value).some(k=>!['id','snapshot','sources','target'].includes(k))) fail(403, 'A student can submit writing, but cannot supply review results.');
   if (!isId(value.id)) fail(400,'A stable review ID is required.');
   const page=await pageById(env,pageId);
   if (page.section!=='student' || page.archived) fail(403,'Only an active student page can be marked for review.');
   const snapshot=validateDocument(value.snapshot), sources=validateSources(value.sources), hash=await hashDocument(snapshot);
+  let targetJson: string | null = null;
+  if (value.target !== undefined && value.target !== null) {
+    try { targetJson=JSON.stringify(validateReviewTarget(documentText(snapshot),value.target)); } catch(error) { fail(400,(error as Error).message); }
+  }
   const existing=await env.DB.prepare('SELECT * FROM reviews WHERE id=?').bind(value.id).first<ReviewRow>();
   if (existing) {
-    if (existing.page_id!==pageId || existing.snapshot_hash!==hash || existing.sources!==JSON.stringify(sources)) fail(409,'That review ID belongs to a different submission.');
+    if (existing.page_id!==pageId || existing.snapshot_hash!==hash || existing.sources!==JSON.stringify(sources) || (existing.target??null)!==targetJson) fail(409,'That review ID belongs to a different submission.');
     return page;
   }
-  await env.DB.prepare("INSERT OR IGNORE INTO reviews (id,page_id,status,snapshot,snapshot_text,snapshot_hash,sources,corrections,submitted_at) VALUES (?,?,'marked',?,?,?,?,'[]',?)").bind(value.id,pageId,JSON.stringify(snapshot),documentText(snapshot),hash,JSON.stringify(sources),Date.now()).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO reviews (id,page_id,status,snapshot,snapshot_text,snapshot_hash,sources,corrections,submitted_at,target) VALUES (?,?,'marked',?,?,?,?,'[]',?,?)").bind(value.id,pageId,JSON.stringify(snapshot),documentText(snapshot),hash,JSON.stringify(sources),Date.now(),targetJson).run();
   const stored=await env.DB.prepare('SELECT * FROM reviews WHERE id=?').bind(value.id).first<ReviewRow>();
-  if (!stored || stored.page_id!==pageId || stored.snapshot_hash!==hash || stored.sources!==JSON.stringify(sources)) fail(409,'That review ID belongs to a different submission.');
+  if (!stored || stored.page_id!==pageId || stored.snapshot_hash!==hash || stored.sources!==JSON.stringify(sources) || (stored.target??null)!==targetJson) fail(409,'That review ID belongs to a different submission.');
   return pageById(env,pageId);
 }
 async function upload(request: Request, env: NotebookEnv) {
@@ -191,7 +202,7 @@ export const toolsList=[
   {name:'search_pages',description:'Search writing, teacher notes and source titles/text.',inputSchema:schema({query:{type:'string'}},['query'])},
   {name:'list_review_queue',description:'Read marked submissions with their exact snapshots and sources. No automatic model call occurs.',inputSchema:schema({})},
   {name:'read_source',description:'Read a source attached to a page. Raw ASR is not a verified transcript or learner writing.',inputSchema:schema({pageId:{type:'string'},sourceId:{type:'string'}},['pageId','sourceId'])},
-  {name:'review_page',description:'TEACHER CREDENTIAL REQUIRED. Add inline corrections to a marked snapshot. Offsets are JavaScript UTF-16 code units in snapshotText. Quote must match exactly. Never replace learner writing. A local credentialed MCP bridge supports writes.',inputSchema:schema({pageId:{type:'string'},reviewId:{type:'string'},snapshotHash:{type:'string'},summary:{type:'string'},corrections:{type:'array',items:{type:'object',properties:{id:{type:'string'},start:{type:'integer'},end:{type:'integer'},quote:{type:'string'},replacement:{type:'string'},explanation:{type:'string'},category:{type:'string'}},required:['id','start','end','quote','replacement','explanation'],additionalProperties:false}}},['pageId','reviewId','snapshotHash','corrections'])},
+  {name:'review_page',description:'TEACHER CREDENTIAL REQUIRED. Correct only the marked review.target passage; a full immutable snapshot supplies context. Legacy submissions without target allow whole-page corrections. Offsets are JavaScript UTF-16 code units in snapshotText. Quote must match exactly. Never replace learner writing. Use the credentialed teacher MCP bridge.',inputSchema:schema({pageId:{type:'string'},reviewId:{type:'string'},snapshotHash:{type:'string'},summary:{type:'string'},corrections:{type:'array',items:{type:'object',properties:{id:{type:'string'},start:{type:'integer'},end:{type:'integer'},quote:{type:'string'},replacement:{type:'string'},explanation:{type:'string'},category:{type:'string'}},required:['id','start','end','quote','replacement','explanation'],additionalProperties:false}}},['pageId','reviewId','snapshotHash','corrections'])},
   {name:'write_teacher_page',description:'TEACHER CREDENTIAL REQUIRED. Create/update teacher-owned notes and sources. Students can read these but cannot edit them. Use only actual observed evidence for learner outcomes. Provide baseRevision for updates. Supply plain text or a structured document.',inputSchema:schema({pageId:{type:'string'},title:{type:'string'},text:{type:'string'},content:{type:'object'},parentId:{type:['string','null']},baseRevision:{type:'integer'},sources:{type:'array',items:{type:'object'}}},['title'])},
   {name:'archive_teacher_page',description:'TEACHER CREDENTIAL REQUIRED. Soft-archive a teacher note. Archive its children first. This does not delete the record.',inputSchema:schema({pageId:{type:'string'},baseRevision:{type:'integer'}},['pageId','baseRevision'])}
 ];
@@ -208,7 +219,7 @@ export async function runTool(env: NotebookEnv, name: string, args: Record<strin
     if (review.snapshotHash!==args.snapshotHash) fail(409,'Snapshot hash does not match. Read the submission again.');
     if (!Array.isArray(args.corrections)) fail(400,'Corrections must be an array.');
     const corrections=args.corrections as Correction[];
-    try { validateCorrections(review.snapshotText,corrections); } catch(e) { fail(400,(e as Error).message); }
+    try { validateCorrections(review.snapshotText,corrections,review.target); } catch(e) { fail(400,(e as Error).message); }
     if (review.status==='reviewed') {
       if (JSON.stringify(review.corrections)===JSON.stringify(corrections) && (review.summary??'')===String(args.summary??'')) return {page};
       fail(409,'This submission was already reviewed. Mark a new version for another review.');

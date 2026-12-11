@@ -1,0 +1,344 @@
+'use client';
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Editor } from '@tiptap/react';
+import { Bold, Italic, Underline, Strikethrough, Highlighter, Copy, Scissors, Clipboard, Check, ScanText, ChevronDown } from 'lucide-react';
+import { clipboardContents, writeClipboard } from '../lib/clipboard.ts';
+import { documentText, type Page, type Review } from '../lib/model.ts';
+import { markForReview } from '../lib/store.ts';
+import { COLOR_PALETTE, FONT_SIZES, floatingPosition, isTextColor, sameEditorSelection, selectionDocumentRange } from '../lib/editor-formatting.ts';
+
+type Anchor = { left: number; right: number; top: number; bottom: number };
+type SelectionState = { from: number; to: number; anchor: Anchor; active: string; color: string; fontSize: string; highlight: string };
+type ContextState = { left: number; top: number };
+
+export interface EditorMenusProps {
+  editor: Editor | null;
+  page: Page;
+  review?: Review;
+  flush: () => void;
+  allowEditing: boolean;
+}
+
+function notice(message: string, error = false) {
+  window.dispatchEvent(new CustomEvent('notebook:notice', { detail: { message, error } }));
+}
+
+export default function EditorMenus({ editor, page, review, flush, allowEditing }: EditorMenusProps) {
+  const [selection, setSelection] = useState<SelectionState | null>(null);
+  const selectionRef = useRef<SelectionState | null>(null);
+  const [context, setContext] = useState<ContextState | null>(null);
+  const contextRef = useRef<ContextState | null>(null);
+  contextRef.current = context;
+  const formatMenu = useRef<HTMLDivElement>(null);
+  const contextMenu = useRef<HTMLDivElement>(null);
+  const [formatPosition, setFormatPosition] = useState({ left: 8, top: 8 });
+  const [contextPosition, setContextPosition] = useState({ left: 8, top: 8 });
+  const pointerSelecting = useRef(false);
+  const dismissedSelection = useRef<string | null>(null);
+  const composing = useRef(false);
+  const frame = useRef(0);
+  const [marking, setMarking] = useState(false);
+  const [colorMenu, setColorMenu] = useState<'text' | 'highlight' | null>(null);
+  const paletteMenu = useRef<HTMLDivElement>(null);
+  const editable = allowEditing && page.section === 'student' && !review;
+  const editableRef = useRef(editable);
+  editableRef.current = editable;
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+
+  const syncSelection = useCallback(() => {
+    if (!editor || editor.isDestroyed || editor.view.composing || composing.current || pointerSelecting.current) return;
+    const native = window.getSelection();
+    const focusedMenu = formatMenu.current?.contains(document.activeElement) || contextMenu.current?.contains(document.activeElement);
+    if (focusedMenu) return;
+    // A browser can retain its text range after a drawer/button takes focus.
+    // That retained range must not reopen formatting over another surface.
+    if (editableRef.current && !editor.view.dom.contains(document.activeElement)) {
+      selectionRef.current = null; setSelection(null); return;
+    }
+    const { from, to, empty } = editor.state.selection;
+    if (empty || !native?.rangeCount || !editor.view.dom.contains(native.anchorNode)) {
+      if (!contextRef.current) { selectionRef.current = null; setSelection(null); }
+      return;
+    }
+    if (dismissedSelection.current === `${from}:${to}`) return;
+    dismissedSelection.current = null;
+    const rectangle = native.getRangeAt(0).getBoundingClientRect();
+    const styles = editor.getAttributes('textStyle');
+    const highlight = editor.getAttributes('highlight');
+    const next: SelectionState = {
+      from, to, anchor: { left: rectangle.left, right: rectangle.right, top: rectangle.top, bottom: rectangle.bottom },
+      active: ['bold', 'italic', 'underline', 'strike', 'highlight'].filter(mark => editor.isActive(mark)).join('|'),
+      color: isTextColor(styles.color) ? styles.color : '#35413f',
+      fontSize: typeof styles.fontSize === 'string' ? styles.fontSize : '',
+      highlight: isTextColor(highlight.color) ? highlight.color : '#fff2a8',
+    };
+    selectionRef.current = next;
+    setSelection(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+  }, [editor]);
+
+  const scheduleSelection = useCallback(() => {
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(syncSelection);
+  }, [syncSelection]);
+
+  const restoreSelection = useCallback(() => {
+    if (!editor || editor.isDestroyed) return false;
+    const range = selectionRef.current;
+    if (range) editor.chain().focus().setTextSelection({ from: range.from, to: range.to }).run();
+    else editor.commands.focus();
+    return true;
+  }, [editor]);
+
+  const payload = useCallback((withCorrections: boolean) => {
+    if (!editor || editor.isDestroyed) throw new Error('This page is no longer open.');
+    flush();
+    const content = editor.getJSON();
+    const range = !editor.state.selection.empty ? selectionDocumentRange(editor.state.doc, editor.state.selection.from, editor.state.selection.to) : undefined;
+    const visiblePage = { ...page, content, reviews: review ? [review] : page.reviews };
+    return clipboardContents(visiblePage, withCorrections, range);
+  }, [editor, page, review, flush]);
+  const payloadRef = useRef(payload);
+  payloadRef.current = payload;
+
+  const copy = useCallback(async (withCorrections: boolean) => {
+    try {
+      restoreSelection();
+      const contents = payload(withCorrections);
+      await writeClipboard(contents);
+      setContext(null);
+    } catch (error) { notice(error instanceof Error ? error.message : 'Copy was not allowed by this browser.', true); }
+  }, [payload, restoreSelection]);
+
+  const cut = useCallback(async () => {
+    if (!editor || !editable || !selectionRef.current) return;
+    try {
+      restoreSelection();
+      const original = editor.state.doc;
+      const originalSelection = { from: editor.state.selection.from, to: editor.state.selection.to };
+      await writeClipboard(payload(true));
+      if (editor.isDestroyed || !editor.state.doc.eq(original) || !sameEditorSelection(originalSelection, editor.state.selection)) throw new Error('The writing or selection changed before cut finished. Nothing was removed.');
+      editor.chain().focus().deleteSelection().run();
+      flush();
+      setContext(null); setSelection(null); selectionRef.current = null;
+    } catch (error) { notice(error instanceof Error ? error.message : 'Cut was not allowed. Nothing was removed.', true); }
+  }, [editor, editable, restoreSelection, payload, flush]);
+
+  const paste = useCallback(async () => {
+    if (!editor || !editable) return;
+    try {
+      restoreSelection();
+      const original = editor.state.doc;
+      const originalSelection = { from: editor.state.selection.from, to: editor.state.selection.to };
+      let html = '', text = '';
+      if (navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          if (item.types.includes('text/html')) html = await (await item.getType('text/html')).text();
+          if (item.types.includes('text/plain')) text = await (await item.getType('text/plain')).text();
+          if (html || text) break;
+        }
+      } else if (navigator.clipboard?.readText) text = await navigator.clipboard.readText();
+      else throw new Error('Clipboard reading is unavailable.');
+      if (!html && !text) throw new Error('The clipboard does not contain text.');
+      if (editor.isDestroyed || !editor.state.doc.eq(original) || !sameEditorSelection(originalSelection, editor.state.selection)) throw new Error('The writing or selection changed before paste finished. Use the system Paste command.');
+      editor.chain().focus().setTextSelection(originalSelection).run();
+      const pasted = html ? editor.view.pasteHTML(html) : editor.view.pasteText(text);
+      if (!pasted) throw new Error('This clipboard content could not be pasted.');
+      flush(); setContext(null);
+    } catch (error) {
+      const changed = error instanceof Error && error.message.startsWith('The writing or selection changed');
+      notice(changed ? error.message : 'Paste is blocked or unavailable. Use Ctrl/⌘+V or your system Paste command.', true);
+    }
+  }, [editor, editable, restoreSelection, flush]);
+
+  const mark = useCallback(async () => {
+    if (!editor || !editable || !selectionRef.current || marking) return;
+    setMarking(true);
+    try {
+      restoreSelection(); flush();
+      const range = selectionDocumentRange(editor.state.doc, editor.state.selection.from, editor.state.selection.to);
+      const text = documentText(editor.getJSON());
+      if (range.end <= range.start) throw new Error('Select the writing you want reviewed.');
+      const markedSelection = `${editor.state.selection.from}:${editor.state.selection.to}`;
+      await markForReview(page.id, { ...range, quote: text.slice(range.start, range.end) });
+      dismissedSelection.current = markedSelection;
+      setContext(null); setColorMenu(null);
+      if (!editor.isDestroyed && `${editor.state.selection.from}:${editor.state.selection.to}` === markedSelection) setSelection(null);
+      notice('Saved for review.');
+    } catch (error) { notice(error instanceof Error ? error.message : 'This selection could not be marked.', true); }
+    finally { setMarking(false); }
+  }, [editor, editable, marking, restoreSelection, flush, page.id]);
+
+  const format = useCallback((action: (current: Editor) => void) => {
+    if (!editor || !editable || !selectionRef.current) return;
+    restoreSelection(); action(editor); flush(); scheduleSelection();
+  }, [editor, editable, restoreSelection, flush, scheduleSelection]);
+
+  useEffect(() => {
+    setContext(null); setSelection(null); setColorMenu(null); selectionRef.current = null;
+    if (!editor) return;
+    const dom = editor.view.dom;
+    const onPointerDown = () => { pointerSelecting.current = true; dismissedSelection.current = null; setContext(null); setSelection(null); setColorMenu(null); };
+    const onPointerUp = () => { pointerSelecting.current = false; scheduleSelection(); };
+    const startComposition = () => { composing.current = true; setContext(null); setSelection(null); setColorMenu(null); };
+    const endComposition = () => { composing.current = false; scheduleSelection(); };
+    const openContext = (event: MouseEvent) => {
+      if (editor.view.composing || composing.current) return;
+      event.preventDefault();
+      pointerSelecting.current = false;
+      const { from, to, empty } = editor.state.selection;
+      if (!empty) {
+        const start = editor.view.coordsAtPos(from), end = editor.view.coordsAtPos(to);
+        selectionRef.current = { from, to, anchor: { left: start.left, right: end.right, top: start.top, bottom: end.bottom }, active: '', color: '#35413f', fontSize: '', highlight: '#fff2a8' };
+      } else selectionRef.current = null;
+      setContext({ left: event.clientX, top: event.clientY });
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || editor.view.composing || event.keyCode === 229) return;
+      if (event.key === 'Escape') { dismissedSelection.current = `${editor.state.selection.from}:${editor.state.selection.to}`; setContext(null); setSelection(null); }
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+        event.preventDefault();
+        const at = editor.view.coordsAtPos(editor.state.selection.from);
+        openContext({ preventDefault() {}, clientX: at.left, clientY: at.bottom } as MouseEvent);
+      }
+    };
+    const onCopy = (event: ClipboardEvent) => {
+      if (!event.clipboardData) return;
+      event.preventDefault();
+      try { const value = payloadRef.current(true); event.clipboardData.setData('text/plain', value.text); event.clipboardData.setData('text/html', value.html); }
+      catch (error) { notice(error instanceof Error ? error.message : 'Copy failed.', true); }
+    };
+    const onCut = (event: ClipboardEvent) => {
+      if (!editableRef.current || editor.state.selection.empty || !event.clipboardData) return;
+      event.preventDefault();
+      try {
+        const value = payloadRef.current(true);
+        event.clipboardData.setData('text/plain', value.text); event.clipboardData.setData('text/html', value.html);
+        editor.commands.deleteSelection(); flushRef.current();
+      } catch (error) { notice(error instanceof Error ? error.message : 'Cut failed. Nothing was removed.', true); }
+    };
+    const dismissOutside = () => {
+      dismissedSelection.current = `${editor.state.selection.from}:${editor.state.selection.to}`;
+      setContext(null); setSelection(null); setColorMenu(null); selectionRef.current = null;
+    };
+    const outside = (event: PointerEvent | FocusEvent) => {
+      const target = event.target as Node;
+      if (!formatMenu.current?.contains(target) && !contextMenu.current?.contains(target) && !dom.contains(target)) {
+        dismissOutside();
+      }
+    };
+    dom.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('pointerup', onPointerUp);
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    dom.addEventListener('compositionstart', startComposition);
+    dom.addEventListener('compositionend', endComposition);
+    dom.addEventListener('contextmenu', openContext);
+    dom.addEventListener('keydown', onKey);
+    dom.addEventListener('copy', onCopy, true);
+    dom.addEventListener('cut', onCut, true);
+    document.addEventListener('selectionchange', scheduleSelection);
+    window.addEventListener('resize', scheduleSelection);
+    window.addEventListener('scroll', scheduleSelection, true);
+    editor.on('selectionUpdate', scheduleSelection);
+    editor.on('transaction', scheduleSelection);
+    return () => {
+      cancelAnimationFrame(frame.current);
+      dom.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointerup', onPointerUp);
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      dom.removeEventListener('compositionstart', startComposition);
+      dom.removeEventListener('compositionend', endComposition);
+      dom.removeEventListener('contextmenu', openContext);
+      dom.removeEventListener('keydown', onKey);
+      dom.removeEventListener('copy', onCopy, true);
+      dom.removeEventListener('cut', onCut, true);
+      document.removeEventListener('selectionchange', scheduleSelection);
+      window.removeEventListener('resize', scheduleSelection);
+      window.removeEventListener('scroll', scheduleSelection, true);
+      editor.off('selectionUpdate', scheduleSelection);
+      editor.off('transaction', scheduleSelection);
+    };
+  }, [editor, scheduleSelection]);
+
+  useLayoutEffect(() => {
+    if (selection && formatMenu.current) {
+      const rect = formatMenu.current.getBoundingClientRect();
+      setFormatPosition(floatingPosition(selection.anchor, rect.width, rect.height, window.innerWidth, window.visualViewport?.height ?? window.innerHeight));
+    }
+  }, [selection, colorMenu]);
+  useLayoutEffect(() => {
+    if (colorMenu) paletteMenu.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
+  }, [colorMenu]);
+  useLayoutEffect(() => {
+    if (!context || !contextMenu.current) return;
+    const rect = contextMenu.current.getBoundingClientRect();
+    setContextPosition({
+      left: Math.max(8, Math.min(context.left, window.innerWidth - rect.width - 8)),
+      top: Math.max(8, Math.min(context.top, (window.visualViewport?.height ?? window.innerHeight) - rect.height - 8)),
+    });
+    contextMenu.current.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+  }, [context]);
+
+  function menuKey(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (!contextMenu.current) return;
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      if (editor) dismissedSelection.current = `${editor.state.selection.from}:${editor.state.selection.to}`;
+      setContext(null); setSelection(null); restoreSelection(); return;
+    }
+    const buttons = Array.from(contextMenu.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === 'ArrowDown' ? (index + 1) % buttons.length : event.key === 'ArrowUp' ? (index - 1 + buttons.length) % buttons.length : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : -1;
+    if (next >= 0) { event.preventDefault(); buttons[next]?.focus(); }
+  }
+  const active = (name: string) => selection?.active.split('|').includes(name) ?? false;
+  const hasSelection = !!selectionRef.current && selectionRef.current.to > selectionRef.current.from;
+  return <>
+    {selection && editable && !context && <div ref={formatMenu} className="selection-format-menu" role="toolbar" aria-label="Format selected text" style={{ position: 'fixed', ...formatPosition }} onKeyDown={event => {
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation();
+        if (colorMenu) { const kind = colorMenu; setColorMenu(null); formatMenu.current?.querySelector<HTMLButtonElement>(`[aria-label="${kind === 'text' ? 'Text color' : 'Highlight color'}"]`)?.focus(); }
+        else { dismissedSelection.current = `${selection.from}:${selection.to}`; setSelection(null); restoreSelection(); }
+      }
+    }}>
+      <button type="button" className="format-toggle" aria-label="Bold" title="Bold" aria-pressed={active('bold')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleBold(); })}><Bold size={16} /></button>
+      <button type="button" className="format-toggle" aria-label="Italic" title="Italic" aria-pressed={active('italic')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleItalic(); })}><Italic size={16} /></button>
+      <button type="button" className="format-toggle" aria-label="Underline" title="Underline" aria-pressed={active('underline')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleUnderline(); })}><Underline size={16} /></button>
+      <button type="button" className="format-toggle" aria-label="Strikethrough" title="Strikethrough" aria-pressed={active('strike')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleStrike(); })}><Strikethrough size={16} /></button>
+      <button type="button" className="format-color-trigger" aria-label="Text color" title="Text color" aria-haspopup="menu" aria-expanded={colorMenu === 'text'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'text' ? null : 'text')}><span style={{ color: selection.color }}>A</span><ChevronDown size={10} /></button>
+      <select className="format-size-select" aria-label="Font size" value={selection.fontSize} onChange={event => { const value = event.currentTarget.value || null; format(current => { current.commands.setMark('textStyle', { fontSize: value }); }); }}><option value="">Size</option>{FONT_SIZES.map(size => <option key={size} value={size}>{size.slice(0, -2)}</option>)}</select>
+      <button type="button" className="format-color-trigger" aria-label="Highlight color" title="Highlight selected text" aria-haspopup="menu" aria-expanded={colorMenu === 'highlight'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'highlight' ? null : 'highlight')}><Highlighter size={16} /><ChevronDown size={10} /></button>
+      <button type="button" className="selection-review-action" disabled={marking} onMouseDown={event => event.preventDefault()} onClick={() => void mark()}><Check size={15} />{marking ? 'Saving…' : 'Mark for review'}</button>
+      {colorMenu && <div ref={paletteMenu} className="format-color-palette" role="menu" aria-label={colorMenu === 'text' ? 'Text colors' : 'Highlight colors'} onKeyDown={event => {
+        if (!paletteMenu.current) return;
+        const options = Array.from(paletteMenu.current.querySelectorAll<HTMLButtonElement>('button'));
+        const index = options.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? (index + 1) % options.length : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? (index - 1 + options.length) % options.length : event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : -1;
+        if (next >= 0) { event.preventDefault(); options[next]?.focus(); }
+      }}>
+        {COLOR_PALETTE.map(option => {
+          const value = colorMenu === 'text' ? option.text : option.highlight;
+          const checked = colorMenu === 'text' ? value ? selection.color === value : !editor?.getAttributes('textStyle').color : value ? active('highlight') && selection.highlight === value : !active('highlight');
+          return <button type="button" className="format-palette-option" role="menuitemradio" aria-checked={checked} aria-label={`${option.name} ${colorMenu}`} key={option.name} onMouseDown={event => event.preventDefault()} onClick={() => {
+            const kind = colorMenu;
+            format(current => { if (kind === 'text') current.commands.setMark('textStyle', { color: value }); else if (value) current.commands.setMark('highlight', { color: value }); else current.commands.unsetMark('highlight'); });
+            setColorMenu(null);
+          }}><span className="format-palette-swatch" style={colorMenu === 'text' ? { color: value || 'inherit' } : { backgroundColor: value || 'transparent' }}>A</span><span>{option.name}</span></button>;
+        })}
+      </div>}
+    </div>}
+    {context && <div ref={contextMenu} className="editor-context-menu" role="menu" aria-label="Writing actions" onKeyDown={menuKey} style={{ position: 'fixed', ...contextPosition }}>
+      <button type="button" className="editor-context-item" role="menuitem" onClick={() => void copy(true)}><Copy size={15} /><span>Copy</span><small className="editor-menu-shortcut">Ctrl/⌘ C</small></button>
+      <button type="button" className="editor-context-item" role="menuitem" disabled={!editable || !hasSelection} onClick={() => void cut()}><Scissors size={15} /><span>Cut</span><small className="editor-menu-shortcut">Ctrl/⌘ X</small></button>
+      <button type="button" className="editor-context-item" role="menuitem" disabled={!editable} onClick={() => void paste()}><Clipboard size={15} /><span>Paste</span><small className="editor-menu-shortcut">Ctrl/⌘ V</small></button>
+      <button type="button" className="editor-context-item" role="menuitem" onClick={() => { editor?.chain().focus().selectAll().run(); setContext(null); scheduleSelection(); }}><ScanText size={15} /><span>Select all</span><small className="editor-menu-shortcut">Ctrl/⌘ A</small></button>
+      <hr />
+      <button type="button" className="editor-context-item" role="menuitem" onClick={() => void copy(false)}><Copy size={15} /><span>Copy without corrections</span></button>
+      {editable && hasSelection && <button type="button" className="editor-context-item" role="menuitem" disabled={marking} onClick={() => void mark()}><Check size={15} /><span>{marking ? 'Saving…' : 'Mark for review'}</span></button>}
+    </div>}
+  </>;
+}

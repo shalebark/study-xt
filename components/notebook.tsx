@@ -1,96 +1,224 @@
 "use client";
+
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Check, ChevronDown, ChevronRight, CloudOff, Copy, Eye, EyeOff, FileText, LoaderCircle, LockKeyhole, Menu, MoreHorizontal, Move, PanelLeftClose, Paperclip, PenLine, Plus, RefreshCw, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, LoaderCircle, LockKeyhole, MoreHorizontal, Move, Plus, Search, X } from "lucide-react";
 import type { DocNode, Page, Section } from "@/lib/model";
 import { documentText } from "@/lib/model";
-import { latestCompletedReview } from "@/lib/clipboard";
-import { createPage, dismissMessage, getPage, initializeNotebook, markForReview, syncNow, updatePage, useNotebook } from "@/lib/store";
-import { PageEditor, copyPage } from "./page-editor";
+import { createPage, initializeNotebook, syncNow, updatePage, useNotebook } from "@/lib/store";
+import { PageEditor } from "./page-editor";
 import SourcesPanel from "./sources-panel";
 import "./notebook.css";
 
-function pageLabel(page:Page){return page.title.trim()||"Untitled";}
-function flushEditor(){window.dispatchEvent(new CustomEvent("notebook:flush-editor"));}
+function pageLabel(page: Page) { return page.title.trim() || "Untitled"; }
+function flushEditor() { window.dispatchEvent(new CustomEvent("notebook:flush-editor")); }
+type FolderMenu = { pageId: string; x: number; y: number };
 
-function PageTree({pages,section,selectedId,expanded,onExpand,onSelect,onCreate}:{pages:Page[];section:Section;selectedId:string|null;expanded:Set<string>;onExpand:(id:string)=>void;onSelect:(id:string)=>void;onCreate:(id:string)=>void}){
-  const children=useMemo(()=>{const map=new Map<string|null,Page[]>();for(const page of pages.filter(p=>p.section===section)){const key=page.parentId;(map.get(key)??(map.set(key,[]),map.get(key)!)).push(page);}return map;},[pages,section]);
-  function branch(parentId:string|null,depth:number,seen:Set<string>):React.ReactNode{
-    if(depth>30)return null;
-    return (children.get(parentId)??[]).map(page=>{
-      if(seen.has(page.id))return null;const nextSeen=new Set(seen).add(page.id);const hasChildren=!!children.get(page.id)?.length;const open=expanded.has(page.id);
-      return <div className="tree-branch" key={page.id}><div className={`tree-row ${selectedId===page.id?"selected":""}`} style={{"--depth":depth} as React.CSSProperties}><button className={`tree-chevron ${hasChildren?"":"empty"}`} aria-label={`${open?"Collapse":"Expand"} ${pageLabel(page)}`} onClick={()=>onExpand(page.id)} disabled={!hasChildren}>{open?<ChevronDown size={14}/>:<ChevronRight size={14}/>}</button><button className="tree-page" onClick={()=>onSelect(page.id)} aria-current={selectedId===page.id?"page":undefined}><FileText size={16} strokeWidth={1.5}/><span>{pageLabel(page)}</span>{page.reviews.some(r=>r.status==="marked")&&<span className="review-queue-dot" title="Marked for review"/>}</button>{section==="student"&&<button className="tree-add" aria-label={`Add a page inside ${pageLabel(page)}`} title="Add subpage" onClick={()=>onCreate(page.id)}><Plus size={14}/></button>}</div>{hasChildren&&open&&<div className="tree-children">{branch(page.id,depth+1,nextSeen)}</div>}</div>;
+function PageTree({ pages, section, selectedId, expanded, onExpand, onSelect, onCreate, onMenu }: {
+  pages: Page[]; section: Section; selectedId: string | null; expanded: Set<string>;
+  onExpand: (id: string) => void; onSelect: (id: string) => void; onCreate: (id: string) => void;
+  onMenu: (menu: FolderMenu, trigger?: HTMLElement) => void;
+}) {
+  const children = useMemo(() => {
+    const map = new Map<string | null, Page[]>();
+    for (const page of pages.filter(p => p.section === section)) {
+      if (!map.has(page.parentId)) map.set(page.parentId, []);
+      map.get(page.parentId)!.push(page);
+    }
+    return map;
+  }, [pages, section]);
+  function branch(parentId: string | null, depth: number, seen: Set<string>): React.ReactNode {
+    if (depth > 30) return null;
+    return (children.get(parentId) ?? []).map(page => {
+      if (seen.has(page.id)) return null;
+      const nextSeen = new Set(seen).add(page.id);
+      const hasChildren = !!children.get(page.id)?.length;
+      const open = expanded.has(page.id);
+      return <div className="tree-branch" key={page.id}>
+        <div className={`tree-row ${selectedId === page.id ? "selected" : ""}`} style={{ "--depth": depth } as React.CSSProperties}
+          onContextMenu={event => { if (section === "student") { event.preventDefault(); onMenu({ pageId: page.id, x: event.clientX, y: event.clientY }, event.currentTarget.querySelector<HTMLButtonElement>(".tree-page") ?? undefined); } }}>
+          <button className={`tree-chevron ${hasChildren ? "" : "empty"}`} aria-label={`${open ? "Collapse" : "Expand"} ${pageLabel(page)}`} onClick={() => onExpand(page.id)} disabled={!hasChildren}>{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>
+          <button className="tree-page" onClick={() => onSelect(page.id)} aria-current={selectedId === page.id ? "page" : undefined}><FileText size={15} strokeWidth={1.4} /><span>{pageLabel(page)}</span></button>
+          {section === "student" && <><button className="tree-add" aria-label={`New page inside ${pageLabel(page)}`} title="New page inside" onClick={() => onCreate(page.id)}><Plus size={14} /></button><button className="tree-options" aria-label={`Options for ${pageLabel(page)}`} onClick={event => { const box = event.currentTarget.getBoundingClientRect(); onMenu({ pageId: page.id, x: box.right, y: box.bottom }, event.currentTarget); }}><MoreHorizontal size={15} /></button></>}
+        </div>
+        {hasChildren && open && <div className="tree-children">{branch(page.id, depth + 1, nextSeen)}</div>}
+      </div>;
     });
   }
-  return <div className="page-tree">{branch(null,0,new Set())}{!pages.some(p=>p.section===section)&&<p className="tree-empty">{section==="teacher"?"No teacher notes yet.":"No pages yet."}</p>}</div>;
+  return <div className="page-tree">{branch(null, 0, new Set())}{!pages.some(p => p.section === section) && <p className="tree-empty">{section === "teacher" ? "No teacher notes yet." : "No pages yet."}</p>}</div>;
 }
 
-function MoveDialog({page,pages,onClose,onMove}:{page:Page;pages:Page[];onClose:()=>void;onMove:(parentId:string|null)=>Promise<void>}){
-  const dialog=useRef<HTMLDialogElement>(null);const [parent,setParent]=useState(page.parentId??"");const [busy,setBusy]=useState(false);const [error,setError]=useState("");
-  useEffect(()=>{dialog.current?.showModal();},[]);
-  const descendants=new Set([page.id]);let added=true;while(added){added=false;for(const item of pages){if(item.parentId&&descendants.has(item.parentId)&&!descendants.has(item.id)){descendants.add(item.id);added=true;}}}
-  return <dialog ref={dialog} className="notebook-dialog move-dialog" onCancel={onClose} aria-labelledby="move-title" onClick={e=>{if(e.target===e.currentTarget)onClose();}}><div className="dialog-heading"><h2 id="move-title">Move this page</h2><button className="icon-button" aria-label="Close" onClick={onClose}><X size={19}/></button></div><p className="dialog-intro">Choose where “{pageLabel(page)}” belongs.</p><label className="field-label" htmlFor="page-parent">Parent page</label><select id="page-parent" value={parent} onChange={e=>setParent(e.target.value)}><option value="">My notes · top level</option>{pages.filter(p=>p.section===page.section&&!descendants.has(p.id)).map(p=><option key={p.id} value={p.id}>{pageLabel(p)}</option>)}</select>{error&&<p className="inline-error" role="alert">{error}</p>}<div className="dialog-footer"><button className="text-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={busy} onClick={async()=>{setBusy(true);try{await onMove(parent||null);onClose();}catch(e){setError(e instanceof Error?e.message:"Could not move this page.");}finally{setBusy(false);}}}>{busy?"Moving…":"Move page"}</button></div></dialog>;
+function MoveDialog({ page, pages, onClose, onMove }: { page: Page; pages: Page[]; onClose: () => void; onMove: (parentId: string | null) => Promise<void> }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [parent, setParent] = useState(page.parentId ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  const descendants = new Set([page.id]);
+  let added = true;
+  while (added) { added = false; for (const item of pages) if (item.parentId && descendants.has(item.parentId) && !descendants.has(item.id)) { descendants.add(item.id); added = true; } }
+  return <dialog ref={dialog} className="notebook-dialog move-dialog" aria-labelledby="move-title" onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="dialog-heading"><h2 id="move-title">Move page</h2><button className="icon-button" aria-label="Close" onClick={onClose}><X size={18} /></button></div>
+    <label className="field-label" htmlFor="page-parent">Put “{pageLabel(page)}” inside</label>
+    <select id="page-parent" value={parent} onChange={event => setParent(event.target.value)}><option value="">My notes</option>{pages.filter(p => p.section === page.section && !descendants.has(p.id)).map(p => <option key={p.id} value={p.id}>{pageLabel(p)}</option>)}</select>
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    <div className="dialog-footer"><button className="text-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={busy} onClick={async () => { setBusy(true); try { await onMove(parent || null); onClose(); } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not move page."); } finally { setBusy(false); } }}>{busy ? "Moving…" : "Move"}</button></div>
+  </dialog>;
 }
 
-export default function Notebook(){
-  const state=useNotebook();
-  const [selectedId,setSelectedId]=useState<string|null>(null);
-  const [expanded,setExpanded]=useState<Set<string>>(()=>new Set());
-  const [query,setQuery]=useState("");const deferredQuery=useDeferredValue(query.trim().toLocaleLowerCase());
-  const [navigationOpen,setNavigationOpen]=useState(false);
-  const [sidebarCollapsed,setSidebarCollapsed]=useState(false);
-  const [sourcesOpen,setSourcesOpen]=useState(false);const [sourcesOverlay,setSourcesOverlay]=useState(false);const [navigationOverlay,setNavigationOverlay]=useState(false);const sourceToggle=useRef<HTMLButtonElement>(null);
-  const [showCorrections,setShowCorrections]=useState(true);
-  const [copyOpen,setCopyOpen]=useState(false);const [actionsOpen,setActionsOpen]=useState(false);
-  const [moveOpen,setMoveOpen]=useState(false);
-  const [working,setWorking]=useState(false);
-  const [title,setTitle]=useState("");const titleInput=useRef<HTMLInputElement>(null);const titlePage=useRef<string|null>(null);
-  const [toast,setToast]=useState<{text:string;error?:boolean}|null>(null);
-  const [initializationError,setInitializationError]=useState<string|null>(null);
-  const searchInput=useRef<HTMLInputElement>(null);const menuRef=useRef<HTMLDivElement>(null);
-  const pages=useMemo(()=>state.pages.filter(p=>!p.archived),[state.pages]);
-  const page=pages.find(p=>p.id===selectedId)??pages.find(p=>p.section==="student")??pages[0];
-  const readOnly=page?.section==="teacher";
-  const lastReview=useMemo(()=>[...(page?.reviews??[])].sort((a,b)=>b.submittedAt-a.submittedAt)[0],[page?.reviews]);
-  const reviewed=useMemo(()=>page?latestCompletedReview(page):undefined,[page?.reviews]);
-  const queued=page&&(state.pendingReviews.includes(page.id)||lastReview?.status==="marked");
-  const children=pages.filter(p=>p.parentId===page?.id);
-  const searchResults=useMemo(()=>deferredQuery?pages.filter(p=>`${p.title}\n${documentText(p.content)}\n${p.sources.map(s=>`${s.title}\n${s.text??""}`).join("\n")}`.toLocaleLowerCase().includes(deferredQuery)):[],[deferredQuery,pages]);
-  const notify=useCallback((text:string,error=false)=>setToast({text,error}),[]);
-  useEffect(()=>{initializeNotebook().catch(e=>setInitializationError(e instanceof Error?e.message:"Your notebook could not be opened."));try{const params=new URLSearchParams(window.location.search);setSelectedId(params.get("page")??localStorage.getItem("tsuzuri:selected"));setSourcesOpen(localStorage.getItem("tsuzuri:sources")!=="closed"&&window.innerWidth>=1100);}catch{/* Browser storage preferences are optional. */}},[]);
-  useEffect(()=>{if(!page)return;setSelectedId(page.id);if(titlePage.current!==page.id||document.activeElement!==titleInput.current)setTitle(page.title);titlePage.current=page.id;document.title=`${pageLabel(page)} · Study notebook`;setExpanded(current=>{const next=new Set(current);let parent=page.parentId;const seen=new Set<string>();while(parent&&!seen.has(parent)){next.add(parent);seen.add(parent);parent=pages.find(p=>p.id===parent)?.parentId??null;}return next;});},[page?.id,page?.title]);
-  useEffect(()=>{if(!toast)return;const timeout=setTimeout(()=>setToast(null),6000);return()=>clearTimeout(timeout);},[toast]);
-  useEffect(()=>{const media=window.matchMedia("(max-width: 950px)");const navigation=window.matchMedia("(max-width: 720px)");const update=()=>{setSourcesOverlay(media.matches);setNavigationOverlay(navigation.matches);};update();media.addEventListener("change",update);navigation.addEventListener("change",update);return()=>{media.removeEventListener("change",update);navigation.removeEventListener("change",update);};},[]);
-  useEffect(()=>{function keyboard(e:KeyboardEvent){if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSidebarCollapsed(false);setNavigationOpen(true);requestAnimationFrame(()=>searchInput.current?.focus());}if(e.key==="Escape"){setCopyOpen(false);setActionsOpen(false);setNavigationOpen(false);}}document.addEventListener("keydown",keyboard);return()=>document.removeEventListener("keydown",keyboard);},[]);
-  useEffect(()=>{function outside(e:PointerEvent){if(menuRef.current&&!menuRef.current.contains(e.target as Node)){setCopyOpen(false);setActionsOpen(false);}}document.addEventListener("pointerdown",outside);return()=>document.removeEventListener("pointerdown",outside);},[]);
-  function select(id:string){flushEditor();setSelectedId(id);setNavigationOpen(false);setCopyOpen(false);setActionsOpen(false);try{localStorage.setItem("tsuzuri:selected",id);const url=new URL(window.location.href);url.searchParams.set("page",id);window.history.replaceState(null,"",url);}catch{/* Navigation still works if preferences cannot persist. */}}
-  async function addPage(parentId:string|null=null){try{flushEditor();const next=await createPage(parentId);if(parentId)setExpanded(current=>new Set(current).add(parentId));select(next.id);setQuery("");requestAnimationFrame(()=>{titleInput.current?.focus();titleInput.current?.select();});}catch(e){notify(e instanceof Error?e.message:"Could not create a page.",true);}}
-  function toggleSources(){setSourcesOpen(current=>{try{localStorage.setItem("tsuzuri:sources",current?"closed":"open");}catch{}return !current;});}
-  async function copy(withCorrections:boolean){if(!page)return;setCopyOpen(false);flushEditor();try{await copyPage(getPage(page.id)??page,withCorrections);notify(readOnly?"Copied teacher’s notes.":withCorrections?"Copied with teacher corrections.":"Copied your writing.");}catch(e){notify(e instanceof Error?e.message:"Copying is unavailable in this browser.",true);}}
-  async function mark(){if(!page)return;flushEditor();setWorking(true);try{await markForReview(page.id);notify("Saved for review. Tell your teacher when you’re ready.");}catch(e){notify(e instanceof Error?e.message:"Could not mark this page for review.",true);}finally{setWorking(false);}}
-  const breadcrumb:Page[]=[];if(page){let item:Page|undefined=page;const seen=new Set<string>();while(item&&!seen.has(item.id)){breadcrumb.unshift(item);seen.add(item.id);item=pages.find(p=>p.id===item?.parentId);}}
-  const statusLabel=state.status==="offline"?"Saved offline":state.status==="saving"?"Saving…":state.status==="syncing"?"Syncing…":state.status==="error"?"Sync needs attention":"Saved";
-  const ready=state.ready;
-  return <div className={`notebook-app ${sourcesOpen?"has-sources":""} ${sidebarCollapsed?"sidebar-collapsed":""} ${navigationOpen?"navigation-open":""}`}>
-    {navigationOpen&&<button className="navigation-scrim" aria-label="Close page navigation" onClick={()=>setNavigationOpen(false)}/>}
-    <aside className="notebook-sidebar" aria-label="Page navigation">
-      <button className="icon-button sidebar-close" aria-label="Close page navigation" onClick={()=>setNavigationOpen(false)}><X size={18}/></button>
-      <label className="notebook-search"><Search size={17}/><input ref={searchInput} aria-label="Search all notes and sources" placeholder="Find a page…" value={query} onChange={e=>setQuery(e.target.value)}/>{query?<button aria-label="Clear search" onClick={()=>setQuery("")}><X size={14}/></button>:<kbd>Ctrl K</kbd>}</label>
-      <div className="sidebar-pages">{deferredQuery?<div className="search-results"><span className="eyebrow">{searchResults.length} {searchResults.length===1?"match":"matches"}</span>{searchResults.map(item=><button key={item.id} className={`search-result ${page?.id===item.id?"selected":""}`} onClick={()=>select(item.id)}>{item.section==="teacher"?<BookOpen size={17}/>:<FileText size={17}/>}<span><strong>{pageLabel(item)}</strong><small>{item.section==="teacher"?"Teacher’s notes":"My notes"}</small></span></button>)}{!searchResults.length&&<p className="tree-empty">No pages or sources match “{query}”.</p>}</div>:<><section className="sidebar-section"><div className="sidebar-section-heading"><h2><PenLine size={14}/>My notes</h2><button className="icon-button" aria-label="Create a new page" title="New page" onClick={()=>void addPage()}><Plus size={16}/></button></div><PageTree pages={pages} section="student" selectedId={page?.id??null} expanded={expanded} onExpand={id=>setExpanded(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;})} onSelect={select} onCreate={id=>void addPage(id)}/><button className="new-page-button" onClick={()=>void addPage()}><Plus size={15}/>New page</button></section><section className="sidebar-section teacher-section"><div className="sidebar-section-heading"><h2><BookOpen size={14}/>Teacher’s notes</h2><LockKeyhole size={13} aria-label="Teacher maintained"/></div><PageTree pages={pages} section="teacher" selectedId={page?.id??null} expanded={expanded} onExpand={id=>setExpanded(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;})} onSelect={select} onCreate={()=>{}}/></section></>}</div>
-      <div className="sidebar-bottom"><button className={`sidebar-sync ${state.status==="error"?"has-error":""}`} onClick={()=>void syncNow().catch(e=>notify(e instanceof Error?e.message:"Could not sync.",true))} title="Sync notebook now">{state.status==="offline"?<CloudOff size={16}/>:state.status==="syncing"||state.status==="saving"?<LoaderCircle size={16} className="spinning"/>:state.status==="error"?<RefreshCw size={16}/>:<Check size={16}/>}<span>{statusLabel}</span><RefreshCw size={13} className="sync-refresh"/></button></div>
-    </aside>
-    <div className="notebook-workspace" inert={navigationOpen&&navigationOverlay}>
-      <header className="workspace-bar"><div className="workspace-location"><button className="icon-button navigation-toggle" aria-label="Toggle page navigation" onClick={()=>{setNavigationOpen(!navigationOpen);setSidebarCollapsed(false);}}><Menu size={20}/></button><button className="icon-button desktop-sidebar-toggle" aria-label={sidebarCollapsed?"Show page navigation":"Hide page navigation"} onClick={()=>setSidebarCollapsed(!sidebarCollapsed)}>{sidebarCollapsed?<Menu size={18}/>:<PanelLeftClose size={18}/>}</button><div className="breadcrumbs"><span className="breadcrumb-section">{readOnly?"Teacher’s notes":"My notes"}</span>{breadcrumb.slice(-3).map((item,index)=><span className="breadcrumb-item" key={item.id}><ChevronRight size={12}/>{index===breadcrumb.slice(-3).length-1?<span>{pageLabel(item)}</span>:<button onClick={()=>select(item.id)}>{pageLabel(item)}</button>}</span>)}</div></div><div className="workspace-tools"><span className={`header-save ${state.status==="error"?"has-error":""}`} aria-live="polite">{state.status==="offline"?<CloudOff size={14}/>:state.status==="syncing"||state.status==="saving"?<LoaderCircle size={14} className="spinning"/>:<Check size={14}/>}<span>{statusLabel}</span></span><button ref={sourceToggle} className={`source-toggle ${sourcesOpen?"active":""}`} aria-pressed={sourcesOpen} title="Toggle sources" aria-label="Toggle sources" onClick={toggleSources}><Paperclip size={16}/><span>Sources</span>{page&&page.sources.length>0&&<span className="quiet-count">{page.sources.length}</span>}</button>{page&&!readOnly&&<button className="header-review-button" disabled={working} onClick={()=>void mark()} title="Mark this version for review" aria-label="Mark this version for review">{working?<LoaderCircle size={15} className="spinning"/>:queued?<Check size={15}/>:<PenLine size={15}/>}<span>{working?"Marking…":"Mark for review"}</span></button>}</div></header>
-      {state.message&&<div className="sync-message" role="status"><span>{state.message}</span><button className="icon-button" aria-label="Dismiss sync message" onClick={dismissMessage}><X size={16}/></button></div>}
-      <div className="notebook-body"><main className="writing-scroll" id="main-content" inert={sourcesOpen&&sourcesOverlay}>
-        {initializationError?<div className="notebook-empty"><h1>Could not open notebook.</h1><p role="alert">{initializationError}</p><button className="primary-button" onClick={()=>{setInitializationError(null);initializeNotebook().catch(e=>setInitializationError(e instanceof Error?e.message:"Could not open notebook."));}}>Try again</button></div>:!ready?<div className="notebook-loading" role="status"><LoaderCircle size={18} className="spinning"/><p>Opening notebook…</p></div>:page?<article className={`notebook-paper ${readOnly?"teacher-paper":""}`}>
-          <div className="page-title-wrap">{readOnly?<h1 className="page-title">{pageLabel(page)}</h1>:<input ref={titleInput} className="page-title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={240} onChange={e=>{const value=e.target.value;setTitle(value);void updatePage(page.id,{title:value||"Untitled"}).catch(e=>notify(e instanceof Error?e.message:"Could not save title.",true));}} onBlur={()=>{if(!title.trim())setTitle("Untitled");}}/>}</div>
-          <div className="page-action-bar"><div className="page-context">{readOnly?<span className="read-only-label"><LockKeyhole size={12}/>Teacher maintained · Read only</span>:queued?<span className="review-status"><Check size={14}/>Marked for review{state.pendingReviews.includes(page.id)&&" · waiting to sync"}</span>:reviewed?<span className="review-status completed"><PenLine size={14}/>{reviewed.corrections.length} {reviewed.corrections.length===1?"correction":"corrections"} from your teacher</span>:null}</div><div className="page-actions" ref={menuRef}>{reviewed&&<button className={`small-tool ${showCorrections?"active":""}`} aria-pressed={showCorrections} title={showCorrections?"Hide teacher corrections":"Show teacher corrections"} onClick={()=>setShowCorrections(!showCorrections)}>{showCorrections?<Eye size={15}/>:<EyeOff size={15}/>}<span>Red pen</span></button>}<div className="popover-anchor"><button className={`small-tool ${copyOpen?"active":""}`} aria-haspopup="menu" aria-expanded={copyOpen} onClick={()=>{setCopyOpen(!copyOpen);setActionsOpen(false);}}><Copy size={15}/><span>Copy</span><ChevronDown size={11}/></button>{copyOpen&&<div className="notebook-menu copy-menu" role="menu">{!readOnly&&<button role="menuitem" onClick={()=>void copy(true)}><PenLine size={17}/><span><strong>Copy with corrections</strong><small>Your writing, red marks and notes</small></span></button>}<button role="menuitem" onClick={()=>void copy(false)}><FileText size={17}/><span><strong>{readOnly?"Copy teacher’s notes":"Copy my writing"}</strong><small>{readOnly?"Text from this teacher-owned page":"Only what you wrote"}</small></span></button></div>}</div>{!readOnly&&<div className="popover-anchor"><button className="icon-button page-more" aria-label="Page actions" aria-haspopup="menu" aria-expanded={actionsOpen} onClick={()=>{setActionsOpen(!actionsOpen);setCopyOpen(false);}}><MoreHorizontal size={18}/></button>{actionsOpen&&<div className="notebook-menu page-menu" role="menu"><button role="menuitem" onClick={()=>{setActionsOpen(false);void addPage(page.id);}}><Plus size={16}/>New subpage</button><button role="menuitem" onClick={()=>{setActionsOpen(false);setMoveOpen(true);}}><Move size={16}/>Move page</button></div>}</div>}</div></div>
-          <div className="paper-writing"><PageEditor key={page.id} page={page} readOnly={!!readOnly} onChange={(content:DocNode)=>{void updatePage(page.id,{content}).catch(e=>notify(e instanceof Error?e.message:"Could not save writing.",true));}} showCorrections={showCorrections} onInsertChild={readOnly?undefined:()=>void addPage(page.id)}/></div>
-          {(children.length>0||!readOnly)&&<div className="child-pages">{children.length>0&&<span className="eyebrow">Subpages</span>}{children.map(child=><button className="child-page-link" key={child.id} onClick={()=>select(child.id)}><FileText size={17}/><span>{pageLabel(child)}</span><ChevronRight size={14}/></button>)}{!readOnly&&<button className="add-child-link" onClick={()=>void addPage(page.id)}><Plus size={16}/>New subpage</button>}</div>}
-        </article>:<div className="notebook-empty"><h1>No pages</h1><button className="primary-button" onClick={()=>void addPage()}><Plus size={16}/>New page</button></div>}
-      </main>{sourcesOpen&&page&&<SourcesPanel page={page} readOnly={!!readOnly} onChange={sources=>updatePage(page.id,{sources})} onClose={()=>{toggleSources();sourceToggle.current?.focus();}}/>}</div>
+export default function Notebook() {
+  const state = useNotebook();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query.trim().toLocaleLowerCase());
+  const [navSection, setNavSection] = useState<Section>("student");
+  const [navOpen, setNavOpen] = useState(false);
+  const [navPinned, setNavPinned] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sourcesPinned, setSourcesPinned] = useState(false);
+  const [narrow, setNarrow] = useState(false);
+  const [folderMenu, setFolderMenu] = useState<FolderMenu | null>(null);
+  const [moveTarget, setMoveTarget] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
+  const [initializationError, setInitializationError] = useState<string | null>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const titlePage = useRef<string | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const studentTab = useRef<HTMLButtonElement>(null);
+  const teacherTab = useRef<HTMLButtonElement>(null);
+  const sourceTab = useRef<HTMLButtonElement>(null);
+  const navRegion = useRef<HTMLDivElement>(null);
+  const sourceRegion = useRef<HTMLDivElement>(null);
+  const folderMenuRef = useRef<HTMLDivElement>(null);
+  const folderTrigger = useRef<HTMLElement | null>(null);
+  const navCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sourceCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ignoreNavFocus = useRef(false);
+  const ignoreSourceFocus = useRef(false);
+  const lastStoreMessage = useRef<string | null>(null);
+  const pages = useMemo(() => state.pages.filter(p => !p.archived), [state.pages]);
+  const page = pages.find(p => p.id === selectedId) ?? pages.find(p => p.section === "student") ?? pages[0];
+  const readOnly = page?.section === "teacher";
+  const movePage = pages.find(p => p.id === moveTarget);
+  const searchResults = useMemo(() => deferredQuery ? pages.filter(p => p.section === navSection && `${p.title}\n${documentText(p.content)}\n${p.sources.map(s => `${s.title}\n${s.text ?? ""}`).join("\n")}`.toLocaleLowerCase().includes(deferredQuery)) : [], [deferredQuery, pages, navSection]);
+  const notify = useCallback((text: string, error = false) => setToast({ text, error }), []);
+
+  function clearNavTimer() { if (navCloseTimer.current) clearTimeout(navCloseTimer.current); }
+  function clearSourceTimer() { if (sourceCloseTimer.current) clearTimeout(sourceCloseTimer.current); }
+  function closeNavigation(returnFocus = false) {
+    clearNavTimer(); setNavOpen(false); setNavPinned(false); setFolderMenu(null);
+    if (returnFocus) { ignoreNavFocus.current = true; (navSection === "student" ? studentTab : teacherTab).current?.focus(); queueMicrotask(() => { ignoreNavFocus.current = false; }); }
+  }
+  function closeSources(returnFocus = false) {
+    clearSourceTimer(); setSourcesOpen(false); setSourcesPinned(false);
+    if (returnFocus) { ignoreSourceFocus.current = true; sourceTab.current?.focus(); queueMicrotask(() => { ignoreSourceFocus.current = false; }); }
+  }
+  function revealNavigation(section: Section) { clearNavTimer(); setNavSection(section); setNavOpen(true); if (narrow) closeSources(); }
+  function scheduleNavClose() {
+    clearNavTimer(); if (navPinned || folderMenu) return;
+    navCloseTimer.current = setTimeout(() => { if (!navRegion.current?.contains(document.activeElement)) setNavOpen(false); }, 200);
+  }
+  function scheduleSourceClose() {
+    clearSourceTimer(); if (sourcesPinned) return;
+    sourceCloseTimer.current = setTimeout(() => { if (!sourceRegion.current?.contains(document.activeElement)) setSourcesOpen(false); }, 200);
+  }
+  function select(id: string) {
+    flushEditor(); setSelectedId(id); closeNavigation();
+    try { localStorage.setItem("tsuzuri:selected", id); const url = new URL(window.location.href); url.searchParams.set("page", id); window.history.replaceState(null, "", url); } catch { /* Preferences are optional. */ }
+  }
+  async function addPage(parentId: string | null = null) {
+    try { flushEditor(); const next = await createPage(parentId); if (parentId) setExpanded(current => new Set(current).add(parentId)); select(next.id); setQuery(""); requestAnimationFrame(() => { titleInput.current?.focus(); titleInput.current?.select(); }); }
+    catch (failure) { notify(failure instanceof Error ? failure.message : "Could not create page.", true); }
+  }
+  function openFolderMenu(menu: FolderMenu, trigger?: HTMLElement) {
+    folderTrigger.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    clearNavTimer(); setNavPinned(true); setFolderMenu(menu);
+  }
+  function closeFolderMenu(returnFocus = false) {
+    setFolderMenu(null);
+    if (returnFocus && folderTrigger.current?.isConnected) folderTrigger.current.focus();
+  }
+  function folderMenuKey(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeFolderMenu(true); return; }
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
+    if (!items.length) return;
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    let next = index;
+    if (event.key === "ArrowDown") next = (index + 1 + items.length) % items.length;
+    else if (event.key === "ArrowUp") next = (index - 1 + items.length) % items.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = items.length - 1;
+    else return;
+    event.preventDefault(); event.stopPropagation(); items[next]?.focus();
+  }
+  useEffect(() => {
+    initializeNotebook().catch(failure => setInitializationError(failure instanceof Error ? failure.message : "Could not open notebook."));
+    try { setSelectedId(new URLSearchParams(window.location.search).get("page") ?? localStorage.getItem("tsuzuri:selected")); } catch { /* Preferences are optional. */ }
+    return () => { clearNavTimer(); clearSourceTimer(); };
+  }, []);
+  useEffect(() => {
+    if (!page) return;
+    setSelectedId(page.id);
+    if (titlePage.current !== page.id || document.activeElement !== titleInput.current) setTitle(page.title);
+    titlePage.current = page.id;
+    document.title = `${pageLabel(page)} · Study notebook`;
+    setExpanded(current => { const next = new Set(current); const seen = new Set<string>(); let parent = page.parentId; while (parent && !seen.has(parent)) { next.add(parent); seen.add(parent); parent = pages.find(p => p.id === parent)?.parentId ?? null; } return next; });
+  }, [page?.id, page?.title]);
+  useEffect(() => { const media = window.matchMedia("(max-width: 720px)"); const update = () => setNarrow(media.matches); update(); media.addEventListener("change", update); return () => media.removeEventListener("change", update); }, []);
+  useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), 5500); return () => clearTimeout(timer); }, [toast]);
+  useEffect(() => { if (state.message !== lastStoreMessage.current) { lastStoreMessage.current = state.message; if (state.message && state.status !== "error") notify(state.message); } }, [state.message, state.status, notify]);
+  useEffect(() => {
+    const notice = (event: Event) => { const detail = (event as CustomEvent<{ message?: string; error?: boolean }>).detail; if (detail?.message) notify(detail.message, !!detail.error); };
+    window.addEventListener("notebook:notice", notice); return () => window.removeEventListener("notebook:notice", notice);
+  }, [notify]);
+  useEffect(() => {
+    function keyboard(event: KeyboardEvent) {
+      if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); revealNavigation(page?.section ?? "student"); setNavPinned(true); requestAnimationFrame(() => searchInput.current?.focus()); }
+      if (event.key === "Escape") {
+        if (folderMenu) { event.preventDefault(); closeFolderMenu(true); return; }
+        if (navOpen && navRegion.current?.contains(document.activeElement)) closeNavigation(true);
+        else if (sourcesOpen) closeSources(true);
+        else if (navOpen) closeNavigation(true);
+      }
+    }
+    document.addEventListener("keydown", keyboard); return () => document.removeEventListener("keydown", keyboard);
+  }, [navOpen, navSection, sourcesOpen, folderMenu, page?.section]);
+  useEffect(() => { if (folderMenu) folderMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus(); }, [folderMenu]);
+  useEffect(() => { const outside = (event: PointerEvent) => { if (folderMenuRef.current && !folderMenuRef.current.contains(event.target as Node)) setFolderMenu(null); }; document.addEventListener("pointerdown", outside); return () => document.removeEventListener("pointerdown", outside); }, []);
+
+  function navigationTab(section: Section, label: string) {
+    const active = navOpen && navSection === section;
+    return <button ref={section === "student" ? studentTab : teacherTab} className={`edge-tab navigation-tab ${section === "teacher" ? "teacher-tab" : "student-tab"} ${active ? "is-open" : ""}`} aria-expanded={active} aria-controls="navigation-drawer" onPointerEnter={event => { if (event.pointerType === "mouse") revealNavigation(section); }} onFocus={() => { if (!ignoreNavFocus.current) revealNavigation(section); }} onClick={() => { if (active && navPinned) closeNavigation(); else { revealNavigation(section); setNavPinned(true); if (narrow) closeSources(); } }} title={`${label} · click to keep open`}>{label}</button>;
+  }
+  return <div className="notebook-app">
+    <div className="paper-wallpaper" aria-hidden="true" />
+    <main className="writing-scroll" id="main-content" inert={narrow && (navOpen || sourcesOpen)}>
+      {initializationError ? <div className="notebook-empty"><p role="alert">{initializationError}</p><button className="text-button" onClick={() => { setInitializationError(null); initializeNotebook().catch(failure => setInitializationError(failure instanceof Error ? failure.message : "Could not open notebook.")); }}>Try again</button></div> : !state.ready ? <div className="notebook-loading" role="status"><LoaderCircle size={17} className="spinning" /><span>Opening notebook…</span></div> : page ? <article className={`notebook-paper ${readOnly ? "teacher-paper" : ""}`}>
+        <div className="page-title-wrap">{readOnly ? <h1 className="page-title">{pageLabel(page)}</h1> : <input ref={titleInput} className="page-title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={240} onChange={event => { const value = event.target.value; setTitle(value); void updatePage(page.id, { title: value || "Untitled" }).catch(failure => notify(failure instanceof Error ? failure.message : "Could not save title.", true)); }} onBlur={() => { if (!title.trim()) setTitle("Untitled"); }} />}</div>
+        {readOnly && <span className="read-only-label"><LockKeyhole size={11} />Read only</span>}
+        <PageEditor key={page.id} page={page} readOnly={!!readOnly} onChange={(content: DocNode) => { void updatePage(page.id, { content }).catch(failure => notify(failure instanceof Error ? failure.message : "Could not save writing.", true)); }} showCorrections={true} pendingReviewTargets={state.pendingReviewTargets.filter(target => target.pageId === page.id)} />
+      </article> : <div className="notebook-empty"><p>No pages</p></div>}
+    </main>
+
+    <div ref={navRegion} className={`navigation-reveal ${navOpen ? "is-revealed" : ""}`} onPointerEnter={clearNavTimer} onPointerLeave={scheduleNavClose} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) scheduleNavClose(); }}>
+      {navigationTab("student", "My notes")}{navigationTab("teacher", "Teacher’s notes")}
+      {navOpen && <aside id="navigation-drawer" className="navigation-drawer" aria-label={navSection === "student" ? "My notes" : "Teacher’s notes"}>
+        <div className="drawer-heading"><h2>{navSection === "student" ? "My notes" : "Teacher’s notes"}</h2><div>{navSection === "student" && <button className="icon-button" aria-label="New page in My notes" title="New page" onClick={() => void addPage()}><Plus size={17} /></button>}<button className="icon-button" aria-label="Close notes" onClick={() => closeNavigation(true)}><X size={16} /></button></div></div>
+        <label className="notebook-search"><Search size={15} /><input ref={searchInput} aria-label={navSection === "student" ? "Search my notes" : "Search teacher’s notes"} placeholder="Find a page…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button aria-label="Clear search" onClick={() => setQuery("")}><X size={13} /></button>}</label>
+        <div className="drawer-pages">{deferredQuery ? <div className="search-results">{searchResults.map(item => <button key={item.id} className="search-result" onClick={() => select(item.id)}><FileText size={15} /><span>{pageLabel(item)}</span></button>)}{!searchResults.length && <p className="tree-empty">No matches.</p>}</div> : <PageTree pages={pages} section={navSection} selectedId={page?.id ?? null} expanded={expanded} onExpand={id => setExpanded(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })} onSelect={select} onCreate={id => void addPage(id)} onMenu={openFolderMenu} />}</div>
+        <div className="drawer-status"><button className="text-button" onClick={() => void syncNow().catch(failure => notify(failure instanceof Error ? failure.message : "Could not sync.", true))}>{state.status === "offline" ? "Saved offline" : state.status === "syncing" ? "Syncing…" : state.status === "saving" ? "Saving…" : state.status === "error" ? "Retry sync" : "Saved"}</button></div>
+      </aside>}
+      {folderMenu && <div ref={folderMenuRef} className="folder-context-menu" role="menu" onKeyDown={folderMenuKey} style={{ left: Math.min(folderMenu.x, window.innerWidth - 205), top: Math.min(folderMenu.y, window.innerHeight - 105) }}><button role="menuitem" onClick={() => { const id = folderMenu.pageId; setFolderMenu(null); void addPage(id); }}><Plus size={15} />New page inside</button><button role="menuitem" onClick={() => { setMoveTarget(folderMenu.pageId); setFolderMenu(null); }}><Move size={15} />Move page</button></div>}
     </div>
-    {toast&&<div className={`notebook-toast ${toast.error?"error":""}`} role={toast.error?"alert":"status"}>{toast.error?<X size={17}/>:<Check size={17}/>}<span>{toast.text}</span><button className="icon-button" aria-label="Dismiss notification" onClick={()=>setToast(null)}><X size={14}/></button></div>}
-    {moveOpen&&page&&!readOnly&&<MoveDialog page={page} pages={pages} onClose={()=>setMoveOpen(false)} onMove={parentId=>updatePage(page.id,{parentId})}/>}
+
+    <div ref={sourceRegion} className={`sources-reveal ${sourcesOpen ? "is-revealed" : ""}`} onPointerEnter={clearSourceTimer} onPointerLeave={scheduleSourceClose} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) scheduleSourceClose(); }}>
+      <button ref={sourceTab} className={`edge-tab sources-tab ${sourcesOpen ? "is-open" : ""}`} aria-expanded={sourcesOpen} aria-controls="sources-drawer" onPointerEnter={event => { if (event.pointerType === "mouse") { clearSourceTimer(); setSourcesOpen(true); if (narrow) closeNavigation(); } }} onFocus={() => { if (!ignoreSourceFocus.current) { clearSourceTimer(); setSourcesOpen(true); if (narrow) closeNavigation(); } }} onClick={() => { if (sourcesOpen && sourcesPinned) closeSources(); else { clearSourceTimer(); setSourcesOpen(true); setSourcesPinned(true); if (narrow) closeNavigation(); } }} title="Sources · click to keep open">Sources</button>
+      {sourcesOpen && <div id="sources-drawer" className="sources-drawer" aria-label="Sources">{page ? <SourcesPanel page={page} readOnly={!!readOnly} onChange={sources => updatePage(page.id, { sources })} onClose={() => closeSources(true)} /> : <div className="no-page-sources"><button className="icon-button" aria-label="Close sources" onClick={() => closeSources(true)}><X size={16} /></button><p>No page selected.</p></div>}</div>}
+    </div>
+    {state.message && state.status === "error" && <div className="notebook-state-message" role="alert">{state.message}</div>}
+    {toast && <div className={`notebook-toast ${toast.error ? "error" : ""}`} role={toast.error ? "alert" : "status"}><span>{toast.text}</span><button className="icon-button" aria-label="Dismiss notification" onClick={() => setToast(null)}><X size={14} /></button></div>}
+    {movePage && <MoveDialog page={movePage} pages={pages} onClose={() => { setMoveTarget(null); queueMicrotask(() => { if (folderTrigger.current?.isConnected) folderTrigger.current.focus(); }); }} onMove={parentId => updatePage(movePage.id, { parentId })} />}
   </div>;
 }

@@ -1,11 +1,13 @@
 # study-xt
 
-A browser-first Japanese study notebook. Write on a continuous page, attach sources, mark a version for review, and receive red-pen corrections on that same page. Original writing stays intact. Teacher notes are readable by the learner and writable only through the teacher API/MCP credential.
+A browser-first Japanese study notebook. Write on one ruled paper surface, attach sources, select a passage for review, and receive red-pen corrections on that same page. Original writing stays intact. Teacher notes are readable by the learner and writable only through the teacher API/MCP credential.
 
 ## First version
 
-- Nested pages, linked child pages, search and Markdown editing shortcuts.
-- Inline corrections and margin explanations, with original and annotated clipboard exports.
+- Hover/focus side-folder drawers for page creation, nesting and search; a matching Sources drawer on the right.
+- Markdown editing shortcuts and selection formatting for weight, underline, color, size and highlight.
+- Right-click copy/paste controls, including selected copying without teacher corrections.
+- Selected-passage reviews with margin checks, inline corrections and explanations.
 - Read-only teacher pages and sources, enforced on the server.
 - Local IndexedDB saving, offline edits, queued reviews/uploads and conflict copies.
 - Text, audio, image and PDF sources; timestamped transcript playback.
@@ -22,6 +24,7 @@ npm ci
 # Create ignored .dev.vars with NOTEBOOK_LOCAL_PREVIEW=1 for loopback-only preview identity.
 npx wrangler d1 execute DB --local --config wrangler.local.jsonc --persist-to .wrangler/state --file drizzle/0000_notebook.sql
 npx wrangler d1 execute DB --local --config wrangler.local.jsonc --persist-to .wrangler/state --file drizzle/0001_hierarchy.sql
+npx wrangler d1 execute DB --local --config wrangler.local.jsonc --persist-to .wrangler/state --file drizzle/0002_review_targets.sql
 npm run dev
 ```
 
@@ -39,7 +42,7 @@ npm run build
 
 For a credentialed desktop MCP client, run `node scripts/mcp-bridge.mjs`. The bridge exposes MCP over stdio and calls the teacher API over HTTPS. Its ignored `.teacher-connection.json` contains `origin`, `teacherToken`, and an optional `siteToken` accepted by the private Site gateway. Do not commit or print it. The generated hosted plugin supports authenticated reads; installing that plugin alone does not configure teacher-write access. If tool schemas change, regenerate its checked catalog with `node --experimental-strip-types scripts/update-mcp-catalog.mjs`.
 
-`node scripts/teacher.mjs list_review_queue` reads pending submissions. Other calls accept a JSON argument file: `node scripts/teacher.mjs read_page work/request.json`. Add `--local` for preview. `review_page` requires the exact snapshot hash and UTF-16 quote offsets. `write_teacher_page` maintains teacher notes from actual observed evidence.
+`node scripts/teacher.mjs list_review_queue` reads pending submissions, including each selected `target` and the full immutable snapshot as context. Other calls accept a JSON argument file: `node scripts/teacher.mjs read_page work/request.json`. Add `--local` for preview. `review_page` requires the exact snapshot hash and UTF-16 quote offsets; corrections must stay inside the selected target. `write_teacher_page` maintains teacher notes from actual observed evidence.
 
 ## Privacy and content
 
