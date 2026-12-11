@@ -5,7 +5,7 @@ import type { Editor } from '@tiptap/react';
 import { graphiteGrain, pencilStroke } from '../lib/pencil-strokes.ts';
 
 const grain = graphiteGrain();
-type Stroke = { x: number; y: number; width: number; seed: number; teacher: boolean };
+type Stroke = { x: number; y: number; width: number; seed: number; teacher: boolean; strike: boolean };
 type Drawing = { strokes: Stroke[]; clip: { x: number; y: number; width: number; height: number } };
 
 // Text ranges follow the actual font of nested runs, unlike an outer inline mark.
@@ -60,7 +60,7 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
             const key = `${strike}:${teacher}:${x}:${y}:${rect.width}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            strokes.push({ x, y, width: rect.width, seed: index % 6, teacher });
+            strokes.push({ x, y, width: rect.width, seed: index % 6, teacher, strike });
           }
         });
         setDrawing({ strokes, clip });
@@ -102,10 +102,11 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
         {grain.map((dot, i) => <circle key={i} cx={dot.x} cy={dot.y} r={dot.radius} fill="white" opacity={dot.opacity} />)}
       </pattern>
       <mask id={`${id}-mask`} maskUnits="userSpaceOnUse" x="-4" y="-6" width="100%" height="12"><rect x="-4" y="-6" width="100%" height="12" fill={`url(#${id}-grain)`} /></mask>
+      <mask id={`${id}-strike-mask`} maskUnits="userSpaceOnUse" x="-4" y="-6" width="100%" height="12"><rect x="-4" y="-6" width="100%" height="12" fill="white" opacity=".27" /><rect x="-4" y="-6" width="100%" height="12" fill={`url(#${id}-grain)`} opacity=".45" /></mask>
       <clipPath id={`${id}-clip`}><rect {...drawing.clip} /></clipPath>
     </defs>
     <g clipPath={`url(#${id}-clip)`}>
-      {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-mask)`} data-pencil-kind={stroke.teacher ? 'teacher' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.teacher ? '#b34e42' : '#625f54'} strokeWidth={stroke.width < 45 ? 1.8 : 2.8} strokeLinecap="round" strokeLinejoin="round" /></g>)}
+      {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-${stroke.strike ? 'strike-mask' : 'mask'})`} data-pencil-kind={stroke.teacher ? 'teacher' : stroke.strike ? 'strike' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.teacher ? '#b34e42' : '#625f54'} strokeWidth={stroke.strike ? (stroke.width < 45 ? 1.5 : 2) : (stroke.width < 45 ? 1.8 : 2.8)} strokeLinecap="round" strokeLinejoin="round" /></g>)}
     </g>
   </svg>;
 }
