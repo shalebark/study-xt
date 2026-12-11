@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FileText, LoaderCircle, LockKeyhole, MoreHorizontal, Move, Plus, Search, X } from "lucide-react";
 import type { DocNode, Page, Section } from "@/lib/model";
 import { documentText } from "@/lib/model";
@@ -36,9 +36,9 @@ function PageTree({ pages, section, selectedId, expanded, onExpand, onSelect, on
       return <div className="tree-branch" key={page.id}>
         <div className={`tree-row ${selectedId === page.id ? "selected" : ""}`} style={{ "--depth": depth } as React.CSSProperties}
           onContextMenu={event => { if (section === "student") { event.preventDefault(); onMenu({ pageId: page.id, x: event.clientX, y: event.clientY }, event.currentTarget.querySelector<HTMLButtonElement>(".tree-page") ?? undefined); } }}>
-          <button className={`tree-chevron ${hasChildren ? "" : "empty"}`} aria-label={`${open ? "Collapse" : "Expand"} ${pageLabel(page)}`} onClick={() => onExpand(page.id)} disabled={!hasChildren}>{open ? <ChevronDown size={22.75} /> : <ChevronRight size={22.75} />}</button>
-          <button className="tree-page" onClick={() => onSelect(page.id)} aria-current={selectedId === page.id ? "page" : undefined}><FileText size={26.25} strokeWidth={1.4} /><span>{pageLabel(page)}</span></button>
-          {section === "student" && <><button className="tree-add" aria-label={`New page inside ${pageLabel(page)}`} title="New page inside" onClick={() => onCreate(page.id)}><Plus size={24.5} /></button><button className="tree-options" aria-label={`Options for ${pageLabel(page)}`} onClick={event => { const box = event.currentTarget.getBoundingClientRect(); onMenu({ pageId: page.id, x: box.right, y: box.bottom }, event.currentTarget); }}><MoreHorizontal size={26.25} /></button></>}
+          <button className={`tree-chevron ${hasChildren ? "" : "empty"}`} aria-label={`${open ? "Collapse" : "Expand"} ${pageLabel(page)}`} onClick={() => onExpand(page.id)} disabled={!hasChildren}>{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>
+          <button className="tree-page" onClick={() => onSelect(page.id)} aria-current={selectedId === page.id ? "page" : undefined}><FileText size={15} strokeWidth={1.4} /><span>{pageLabel(page)}</span></button>
+          {section === "student" && <><button className="tree-add" aria-label={`New page inside ${pageLabel(page)}`} title="New page inside" onClick={() => onCreate(page.id)}><Plus size={14} /></button><button className="tree-options" aria-label={`Options for ${pageLabel(page)}`} onClick={event => { const box = event.currentTarget.getBoundingClientRect(); onMenu({ pageId: page.id, x: box.right, y: box.bottom }, event.currentTarget); }}><MoreHorizontal size={15} /></button></>}
         </div>
         {hasChildren && open && <div className="tree-children">{branch(page.id, depth + 1, nextSeen)}</div>}
       </div>;
@@ -57,7 +57,7 @@ function MoveDialog({ page, pages, onClose, onMove }: { page: Page; pages: Page[
   let added = true;
   while (added) { added = false; for (const item of pages) if (item.parentId && descendants.has(item.parentId) && !descendants.has(item.id)) { descendants.add(item.id); added = true; } }
   return <dialog ref={dialog} className="notebook-dialog move-dialog" aria-labelledby="move-title" onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className="dialog-heading"><h2 id="move-title">Move page</h2><button className="icon-button" aria-label="Close" onClick={onClose}><X size={31.5} /></button></div>
+    <div className="dialog-heading"><h2 id="move-title">Move page</h2><button className="icon-button" aria-label="Close" onClick={onClose}><X size={18} /></button></div>
     <label className="field-label" htmlFor="page-parent">Put “{pageLabel(page)}” inside</label>
     <select id="page-parent" value={parent} onChange={event => setParent(event.target.value)}><option value="">My notes</option>{pages.filter(p => p.section === page.section && !descendants.has(p.id)).map(p => <option key={p.id} value={p.id}>{pageLabel(p)}</option>)}</select>
     {error && <p className="inline-error" role="alert">{error}</p>}
@@ -91,7 +91,6 @@ export default function Notebook() {
   const navRegion = useRef<HTMLDivElement>(null);
   const sourceRegion = useRef<HTMLDivElement>(null);
   const folderMenuRef = useRef<HTMLDivElement>(null);
-  const [folderPosition,setFolderPosition] = useState({left:14,top:14});
   const folderTrigger = useRef<HTMLElement | null>(null);
   const navCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sourceCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -104,13 +103,6 @@ export default function Notebook() {
   const movePage = pages.find(p => p.id === moveTarget);
   const searchResults = useMemo(() => deferredQuery ? pages.filter(p => p.section === navSection && `${p.title}\n${documentText(p.content)}\n${p.sources.map(s => `${s.title}\n${s.text ?? ""}`).join("\n")}`.toLocaleLowerCase().includes(deferredQuery)) : [], [deferredQuery, pages, navSection]);
   const notify = useCallback((text: string, error = false) => setToast({ text, error }), []);
-
-  useLayoutEffect(() => {
-    if (!folderMenu || !folderMenuRef.current) return;
-    const rect = folderMenuRef.current.getBoundingClientRect();
-    const height = window.visualViewport?.height ?? window.innerHeight;
-    setFolderPosition({left:Math.max(14,Math.min(folderMenu.x,window.innerWidth-rect.width-14)),top:Math.max(14,Math.min(folderMenu.y,height-rect.height-14))});
-  },[folderMenu]);
 
   function clearNavTimer() { if (navCloseTimer.current) clearTimeout(navCloseTimer.current); }
   function clearSourceTimer() { if (sourceCloseTimer.current) clearTimeout(sourceCloseTimer.current); }
@@ -173,7 +165,7 @@ export default function Notebook() {
     document.title = `${pageLabel(page)} · Study notebook`;
     setExpanded(current => { const next = new Set(current); const seen = new Set<string>(); let parent = page.parentId; while (parent && !seen.has(parent)) { next.add(parent); seen.add(parent); parent = pages.find(p => p.id === parent)?.parentId ?? null; } return next; });
   }, [page?.id, page?.title]);
-  useEffect(() => { const media = window.matchMedia("(max-width: 1260px)"); const update = () => setNarrow(media.matches); update(); media.addEventListener("change", update); return () => media.removeEventListener("change", update); }, []);
+  useEffect(() => { const media = window.matchMedia("(max-width: 720px)"); const update = () => setNarrow(media.matches); update(); media.addEventListener("change", update); return () => media.removeEventListener("change", update); }, []);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), 5500); return () => clearTimeout(timer); }, [toast]);
   useEffect(() => { if (state.message !== lastStoreMessage.current) { lastStoreMessage.current = state.message; if (state.message && state.status !== "error") notify(state.message); } }, [state.message, state.status, notify]);
   useEffect(() => {
@@ -203,9 +195,9 @@ export default function Notebook() {
   return <div className="notebook-app">
     <div className="paper-wallpaper" aria-hidden="true" />
     <main className="writing-scroll" id="main-content" inert={narrow && (navOpen || sourcesOpen)}>
-      {initializationError ? <div className="notebook-empty"><p role="alert">{initializationError}</p><button className="text-button" onClick={() => { setInitializationError(null); initializeNotebook().catch(failure => setInitializationError(failure instanceof Error ? failure.message : "Could not open notebook.")); }}>Try again</button></div> : !state.ready ? <div className="notebook-loading" role="status"><LoaderCircle size={29.75} className="spinning" /><span>Opening notebook…</span></div> : page ? <article className={`notebook-paper ${readOnly ? "teacher-paper" : ""}`}>
+      {initializationError ? <div className="notebook-empty"><p role="alert">{initializationError}</p><button className="text-button" onClick={() => { setInitializationError(null); initializeNotebook().catch(failure => setInitializationError(failure instanceof Error ? failure.message : "Could not open notebook.")); }}>Try again</button></div> : !state.ready ? <div className="notebook-loading" role="status"><LoaderCircle size={17} className="spinning" /><span>Opening notebook…</span></div> : page ? <article className={`notebook-paper ${readOnly ? "teacher-paper" : ""}`}>
         <div className="page-title-wrap" data-pencil-variant={page.id.charCodeAt(page.id.length - 1) % 6}><span className="title-pencil-mark" aria-hidden="true">{readOnly ? pageLabel(page) : title || "Untitled"}</span>{readOnly ? <h1 className="page-title">{pageLabel(page)}</h1> : <input ref={titleInput} className="page-title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={240} onChange={event => { const value = event.target.value; setTitle(value); void updatePage(page.id, { title: value || "Untitled" }).catch(failure => notify(failure instanceof Error ? failure.message : "Could not save title.", true)); }} onBlur={() => { if (!title.trim()) setTitle("Untitled"); }} />}</div>
-        {readOnly && <span className="read-only-label"><LockKeyhole size={19.25} />Read only</span>}
+        {readOnly && <span className="read-only-label"><LockKeyhole size={11} />Read only</span>}
         <PageEditor key={page.id} page={page} readOnly={!!readOnly} onChange={(content: DocNode) => { void updatePage(page.id, { content }).catch(failure => notify(failure instanceof Error ? failure.message : "Could not save writing.", true)); }} showCorrections={true} pendingReviewTargets={state.pendingReviewTargets.filter(target => target.pageId === page.id)} />
       </article> : <div className="notebook-empty"><p>No pages</p></div>}
     </main>
@@ -213,20 +205,20 @@ export default function Notebook() {
     <div ref={navRegion} className={`navigation-reveal ${navOpen ? "is-revealed" : ""}`} onPointerEnter={clearNavTimer} onPointerLeave={scheduleNavClose} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) scheduleNavClose(); }}>
       {navigationTab("student", "My notes")}{navigationTab("teacher", "Teacher’s notes")}
       {navOpen && <aside id="navigation-drawer" className="navigation-drawer" aria-label={navSection === "student" ? "My notes" : "Teacher’s notes"}>
-        <div className="drawer-heading"><h2>{navSection === "student" ? "My notes" : "Teacher’s notes"}</h2><div>{navSection === "student" && <button className="icon-button" aria-label="New page in My notes" title="New page" onClick={() => void addPage()}><Plus size={29.75} /></button>}<button className="icon-button" aria-label="Close notes" onClick={() => closeNavigation(true)}><X size={28} /></button></div></div>
-        <label className="notebook-search"><Search size={26.25} /><input ref={searchInput} aria-label={navSection === "student" ? "Search my notes" : "Search teacher’s notes"} placeholder="Find a page…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button aria-label="Clear search" onClick={() => setQuery("")}><X size={22.75} /></button>}</label>
-        <div className="drawer-pages">{deferredQuery ? <div className="search-results">{searchResults.map(item => <button key={item.id} className="search-result" onClick={() => select(item.id)}><FileText size={26.25} /><span>{pageLabel(item)}</span></button>)}{!searchResults.length && <p className="tree-empty">No matches.</p>}</div> : <PageTree pages={pages} section={navSection} selectedId={page?.id ?? null} expanded={expanded} onExpand={id => setExpanded(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })} onSelect={select} onCreate={id => void addPage(id)} onMenu={openFolderMenu} />}</div>
+        <div className="drawer-heading"><h2>{navSection === "student" ? "My notes" : "Teacher’s notes"}</h2><div>{navSection === "student" && <button className="icon-button" aria-label="New page in My notes" title="New page" onClick={() => void addPage()}><Plus size={17} /></button>}<button className="icon-button" aria-label="Close notes" onClick={() => closeNavigation(true)}><X size={16} /></button></div></div>
+        <label className="notebook-search"><Search size={15} /><input ref={searchInput} aria-label={navSection === "student" ? "Search my notes" : "Search teacher’s notes"} placeholder="Find a page…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button aria-label="Clear search" onClick={() => setQuery("")}><X size={13} /></button>}</label>
+        <div className="drawer-pages">{deferredQuery ? <div className="search-results">{searchResults.map(item => <button key={item.id} className="search-result" onClick={() => select(item.id)}><FileText size={15} /><span>{pageLabel(item)}</span></button>)}{!searchResults.length && <p className="tree-empty">No matches.</p>}</div> : <PageTree pages={pages} section={navSection} selectedId={page?.id ?? null} expanded={expanded} onExpand={id => setExpanded(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })} onSelect={select} onCreate={id => void addPage(id)} onMenu={openFolderMenu} />}</div>
         <div className="drawer-status"><button className="text-button" onClick={() => void syncNow().catch(failure => notify(failure instanceof Error ? failure.message : "Could not sync.", true))}>{state.status === "offline" ? "Saved offline" : state.status === "syncing" ? "Syncing…" : state.status === "saving" ? "Saving…" : state.status === "error" ? "Retry sync" : "Saved"}</button></div>
       </aside>}
-      {folderMenu && <div ref={folderMenuRef} className="folder-context-menu" role="menu" onKeyDown={folderMenuKey} style={{ ...folderPosition }}><button role="menuitem" onClick={() => { const id = folderMenu.pageId; setFolderMenu(null); void addPage(id); }}><Plus size={26.25} />New page inside</button><button role="menuitem" onClick={() => { setMoveTarget(folderMenu.pageId); setFolderMenu(null); }}><Move size={26.25} />Move page</button></div>}
+      {folderMenu && <div ref={folderMenuRef} className="folder-context-menu" role="menu" onKeyDown={folderMenuKey} style={{ left: Math.min(folderMenu.x, window.innerWidth - 205), top: Math.min(folderMenu.y, window.innerHeight - 105) }}><button role="menuitem" onClick={() => { const id = folderMenu.pageId; setFolderMenu(null); void addPage(id); }}><Plus size={15} />New page inside</button><button role="menuitem" onClick={() => { setMoveTarget(folderMenu.pageId); setFolderMenu(null); }}><Move size={15} />Move page</button></div>}
     </div>
 
     <div ref={sourceRegion} className={`sources-reveal ${sourcesOpen ? "is-revealed" : ""}`} onPointerEnter={clearSourceTimer} onPointerLeave={scheduleSourceClose} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) scheduleSourceClose(); }}>
       <button ref={sourceTab} className={`edge-tab sources-tab ${sourcesOpen ? "is-open" : ""}`} aria-expanded={sourcesOpen} aria-controls="sources-drawer" onPointerEnter={event => { if (event.pointerType === "mouse") { clearSourceTimer(); setSourcesOpen(true); if (narrow) closeNavigation(); } }} onFocus={() => { if (!ignoreSourceFocus.current) { clearSourceTimer(); setSourcesOpen(true); if (narrow) closeNavigation(); } }} onClick={() => { if (sourcesOpen && sourcesPinned) closeSources(); else { clearSourceTimer(); setSourcesOpen(true); setSourcesPinned(true); if (narrow) closeNavigation(); } }} title="Sources · click to keep open">Sources</button>
-      {sourcesOpen && <div id="sources-drawer" className="sources-drawer" aria-label="Sources">{page ? <SourcesPanel page={page} readOnly={!!readOnly} onChange={sources => updatePage(page.id, { sources })} onClose={() => closeSources(true)} /> : <div className="no-page-sources"><button className="icon-button" aria-label="Close sources" onClick={() => closeSources(true)}><X size={28} /></button><p>No page selected.</p></div>}</div>}
+      {sourcesOpen && <div id="sources-drawer" className="sources-drawer" aria-label="Sources">{page ? <SourcesPanel page={page} readOnly={!!readOnly} onChange={sources => updatePage(page.id, { sources })} onClose={() => closeSources(true)} /> : <div className="no-page-sources"><button className="icon-button" aria-label="Close sources" onClick={() => closeSources(true)}><X size={16} /></button><p>No page selected.</p></div>}</div>}
     </div>
     {state.message && state.status === "error" && <div className="notebook-state-message" role="alert">{state.message}</div>}
-    {toast && <div className={`notebook-toast ${toast.error ? "error" : ""}`} role={toast.error ? "alert" : "status"}><span>{toast.text}</span><button className="icon-button" aria-label="Dismiss notification" onClick={() => setToast(null)}><X size={24.5} /></button></div>}
+    {toast && <div className={`notebook-toast ${toast.error ? "error" : ""}`} role={toast.error ? "alert" : "status"}><span>{toast.text}</span><button className="icon-button" aria-label="Dismiss notification" onClick={() => setToast(null)}><X size={14} /></button></div>}
     {movePage && <MoveDialog page={movePage} pages={pages} onClose={() => { setMoveTarget(null); queueMicrotask(() => { if (folderTrigger.current?.isConnected) folderTrigger.current.focus(); }); }} onMove={parentId => updatePage(movePage.id, { parentId })} />}
   </div>;
 }

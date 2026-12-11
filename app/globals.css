@@ -4,11 +4,11 @@
 :root { color-scheme: light; --paper:#fcfcf8; --desk:#fcfcf8; --sidebar:#f7f7f1; --ink:#4e4d47; --muted:#85847b; --line:#e7eadf; --rule:#d6dde0; --red:#ac6755; --font-ui:"Inter","Segoe UI",sans-serif; --font-writing:"Caveat","Zen Kurenaido","Segoe Print",cursive; --font-teacher:"Klee One","Zen Kurenaido","Yu Kyokasho",cursive; --font-hand:"Caveat","Zen Kurenaido","Segoe Print",cursive; }
 * { box-sizing:border-box; }
 html,body { margin:0; min-height:100%; }
-body { color:var(--ink); background:var(--desk); font:28px/1.5 var(--font-ui); -webkit-font-smoothing:antialiased; }
+body { color:var(--ink); background:var(--desk); font:16px/1.5 var(--font-ui); -webkit-font-smoothing:antialiased; }
 button,input,textarea,select { font:inherit; color:inherit; }
 button,a,input,textarea,select { -webkit-tap-highlight-color:transparent; }
 button:disabled { cursor:default; }
-button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:3.5px solid var(--red); outline-offset:5.25px; }
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:2px solid var(--red); outline-offset:3px; }
 button { cursor:pointer; touch-action:manipulation; border:0; background:none; }
 ::selection { background:#e6ddc7; }
 button,a { -webkit-user-select:none; user-select:none; }

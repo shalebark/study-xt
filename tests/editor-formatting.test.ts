@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { getSchema } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
-import { COLOR_PALETTE, FONT_SIZES, Highlight, TextStyle, documentOffsetAt, documentTextBlocks, editorDocumentText, effectiveFontSize, floatingPosition, headingPrefix, isFontSize, isTextColor, positionAtDocumentOffset, resolveReviewTarget, sameEditorSelection, selectionDocumentRange } from '../lib/editor-formatting.ts';
+import { COLOR_PALETTE, FONT_SIZES, Highlight, TextStyle, documentOffsetAt, documentTextBlocks, editorDocumentText, floatingPosition, headingPrefix, isFontSize, isTextColor, positionAtDocumentOffset, resolveReviewTarget, sameEditorSelection, selectionDocumentRange } from '../lib/editor-formatting.ts';
 import { documentText } from '../lib/model.ts';
 import { AnnotationDocument, CorrectionAnchor, CorrectionPoint, ReviewAnchor } from '../lib/annotation-editor.ts';
 
@@ -72,9 +72,9 @@ test('dropdown palettes contain only canonical safe colors and an explicit defau
 
 test('floating menus stay inside a narrow or short viewport', () => {
   const position = floatingPosition({ left: 290, right: 315, top: 590, bottom: 615 }, 280, 180, 320, 640);
-  assert.ok(position.left >= 14 && position.left + 280 <= 306);
-  assert.ok(position.top >= 14 && position.top + 180 <= 626);
-  assert.deepEqual(floatingPosition({ left: 0, right: 1, top: 0, bottom: 10 }, 280, 180, 320, 640), { left: 14, top: 24 });
+  assert.ok(position.left >= 8 && position.left + 280 <= 312);
+  assert.ok(position.top >= 8 && position.top + 180 <= 632);
+  assert.deepEqual(floatingPosition({ left: 0, right: 1, top: 0, bottom: 10 }, 280, 180, 320, 640), { left: 8, top: 18 });
 });
 
 test('formatting marks use only safe inline colors and supported font sizes', () => {
@@ -85,42 +85,13 @@ test('formatting marks use only safe inline colors and supported font sizes', ()
   assert.equal(isFontSize('calc(100vw)'), false);
   const schema = getSchema([StarterKit, TextStyle, Highlight]);
   const marks = [schema.marks.textStyle.create({ color: '#b3483a', fontSize: '20px' }), schema.marks.highlight.create({ color: '#fff2a8' })];
-  assert.deepEqual(JSON.parse(JSON.stringify(marks.map(mark => mark.toJSON()))), [{ type: 'textStyle', attrs: { color: '#b3483a', fontSize: '20px', fontSizeVersion: null, fontFamily: null } }, { type: 'highlight', attrs: { color: '#fff2a8' } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(marks.map(mark => mark.toJSON()))), [{ type: 'textStyle', attrs: { color: '#b3483a', fontSize: '20px', fontFamily: null } }, { type: 'highlight', attrs: { color: '#fff2a8' } }]);
 });
 
-test('native choices are 14px–63px while safe legacy and imported quarter-pixel sizes remain readable', () => {
-  assert.deepEqual(FONT_SIZES, Array.from({ length: 50 }, (_, index) => `${index + 14}px`));
-  for (let quarter = 32; quarter <= 252; quarter++) assert.equal(isFontSize(`${quarter / 4}px`), true);
-  for (const size of ['7px','64px','63.25px','08px','8.3px','8pt','16px;position:fixed','calc(16px)',16,null]) assert.equal(isFontSize(size), false);
-});
-
-test('legacy font pixels scale once without changing saved attributes; version 2 stays native', () => {
-  for (const [raw,expected] of [['12px','21px'],['16px','28px'],['36px','63px'],['9px','15.75px']]) {
-    const attrs={fontSize:raw};const original=JSON.stringify(attrs);
-    assert.equal(effectiveFontSize(attrs),expected);
-    assert.equal(effectiveFontSize({...attrs,fontSizeVersion:null}),expected);
-    assert.equal(JSON.stringify(attrs),original);
-  }
-  assert.equal(effectiveFontSize({fontSize:'28px',fontSizeVersion:2}),'28px');
-  assert.equal(effectiveFontSize({fontSize:'63px'}),'63px');
-  assert.equal(effectiveFontSize({fontSize:'15.75px'}),'15.75px');
-  assert.equal(effectiveFontSize({fontSize:'28px',fontSizeVersion:1}),null);
-  assert.equal(effectiveFontSize({fontSize:'64px',fontSizeVersion:2}),null);
-});
-
-test('HTML font-size parsing records native version 2 so copied pixels never scale twice', () => {
-  const definitions=TextStyle.config.addAttributes!.call({name:'textStyle',options:TextStyle.options,storage:TextStyle.storage,parent:undefined}) as Record<string,{parseHTML?:(element:HTMLElement)=>unknown;renderHTML?:(attrs:Record<string,unknown>)=>Record<string,string>}>;
-  const element={style:{fontSize:'28px'}} as unknown as HTMLElement;
-  const fontSize=definitions.fontSize.parseHTML!(element);
-  const fontSizeVersion=definitions.fontSizeVersion.parseHTML!(element);
-  assert.equal(fontSize,'28px');assert.equal(fontSizeVersion,2);
-  assert.equal(effectiveFontSize({fontSize,fontSizeVersion}),'28px');
-  assert.deepEqual(definitions.fontSize.renderHTML!({fontSize,fontSizeVersion}),{style:'font-size:28px'});
-  assert.deepEqual(definitions.fontSize.renderHTML!({fontSize:'16px'}),{style:'font-size:28px'});
-  const copied={style:{fontSize:'35px'}} as unknown as HTMLElement;
-  const imported={fontSize:definitions.fontSize.parseHTML!(copied),fontSizeVersion:definitions.fontSizeVersion.parseHTML!(copied)};
-  assert.equal(effectiveFontSize({fontSize:'20px'}),'35px');
-  assert.equal(effectiveFontSize(imported),'35px');
+test('font-size choices and imported styles cover every integer from 8px through 36px', () => {
+  assert.deepEqual(FONT_SIZES, Array.from({ length: 29 }, (_, index) => `${index + 8}px`));
+  for (let size = 8; size <= 36; size++) assert.equal(isFontSize(`${size}px`), true);
+  for (const size of ['7px','37px','08px','8.5px','8pt','16px;position:fixed','calc(16px)',16,null]) assert.equal(isFontSize(size), false);
 });
 
 test('zero-width teacher insertion anchors never change text or selection offsets', () => {

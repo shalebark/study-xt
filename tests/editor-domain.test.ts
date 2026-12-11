@@ -103,7 +103,7 @@ test('selection across paragraphs preserves UTF-16 text and inline formatting',(
 
 test('selected styled text preserves safe colors, size and highlight without CSS injection',()=>{
   const doc=textDocument('safe');
-  doc.content![0].content![0].marks=[{type:'textStyle',attrs:{color:'#345678',fontSize:'24px',fontSizeVersion:2}},{type:'highlight',attrs:{color:'#fff1ab'}},{type:'underline'}];
+  doc.content![0].content![0].marks=[{type:'textStyle',attrs:{color:'#345678',fontSize:'24px'}},{type:'highlight',attrs:{color:'#fff1ab'}},{type:'underline'}];
   const html=documentHtml(doc,[],{start:1,end:3});
   assert.match(html,/color:#345678;font-size:24px/);assert.match(html,/background-color:#fff1ab/);assert.match(html,/<u>/);assert.match(html,/>af</);
   doc.content![0].content![0].marks=[{type:'textStyle',attrs:{color:'red;background:url(bad)',fontSize:'100px'}},{type:'highlight',attrs:{color:'url(bad)'}}];
@@ -237,30 +237,17 @@ test('pencil colors survive editor schema persistence and exported color parsing
   }
 });
 
-test('clipboard preserves supported native sizes and rejects injected or out-of-range styles',()=>{
-  for (let quarter=32;quarter<=252;quarter++) {
-    const size=quarter/4;
+test('clipboard preserves every supported 8px–36px size and rejects injected or out-of-range styles',()=>{
+  for (let size=8;size<=36;size++) {
     const doc=textDocument('Small writing');
-    doc.content![0].content![0].marks=[{type:'textStyle',attrs:{fontSize:`${size}px`,fontSizeVersion:2}}];
+    doc.content![0].content![0].marks=[{type:'textStyle',attrs:{fontSize:`${size}px`}}];
     assert.match(documentHtml(doc),new RegExp(`font-size:${size}px`));
   }
-  for (const fontSize of ['7px','64px','63.25px','08px','8.3px','16pt','8px;position:fixed','calc(16px)']) {
+  for (const fontSize of ['7px','37px','08px','8.5px','16pt','8px;position:fixed','calc(16px)']) {
     const doc=textDocument('Plain writing');
     doc.content![0].content![0].marks=[{type:'textStyle',attrs:{fontSize}}];
     assert.doesNotMatch(documentHtml(doc),/font-size:|position:fixed/);
   }
-});
-
-test('legacy clipboard font sizes resolve once while stored documents remain unchanged',()=>{
-  for (const [raw,native] of [['12px','21px'],['16px','28px'],['36px','63px']]) {
-    const doc=textDocument('Legacy writing');doc.content![0].content![0].marks=[{type:'textStyle',attrs:{fontSize:raw}}];
-    const before=JSON.stringify(doc);
-    assert.match(documentHtml(doc),new RegExp(`font-size:${native}`));
-    assert.equal(JSON.stringify(doc),before);
-  }
-  const native=textDocument('Native writing');native.content![0].content![0].marks=[{type:'textStyle',attrs:{fontSize:'28px',fontSizeVersion:2}}];
-  assert.match(documentHtml(native),/font-size:28px/);
-  assert.doesNotMatch(documentHtml(native),/font-size:49px/);
 });
 
 test('handwriting copies preserve the original Caveat-first order of the student editor',()=>{

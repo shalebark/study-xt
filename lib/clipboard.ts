@@ -1,6 +1,5 @@
 import { documentText, type Correction, type DocNode, type Page, type Review } from './model.ts';
 import { activeCorrections } from './annotations.ts';
-import { effectiveFontSize } from './editor-formatting.ts';
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 export interface CopyRange { start: number; end: number }
@@ -119,9 +118,9 @@ export function documentHtml(doc: DocNode, corrections: Correction[] = [], reque
       if (mark.type === 'code') html = `<code>${html}</code>`;
       if (mark.type === 'textStyle') {
         const styles: string[] = [];
-        const color = mark.attrs?.color, size = effectiveFontSize(mark.attrs), family = mark.attrs?.fontFamily;
+        const color = mark.attrs?.color, size = mark.attrs?.fontSize, family = mark.attrs?.fontFamily;
         if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) styles.push(`color:${color}`);
-        if (size) styles.push(`font-size:${size}`);
+        if (typeof size === 'string' && /^(?:[89]|[12][0-9]|3[0-6])px$/.test(size)) styles.push(`font-size:${size}`);
         if (family === 'handwriting') styles.push('font-family:Caveat,Zen Kurenaido,cursive');
         if (family === 'serif') styles.push('font-family:Georgia,Yu Mincho,serif');
         if (family === 'sans') styles.push('font-family:Arial,Yu Gothic,sans-serif');

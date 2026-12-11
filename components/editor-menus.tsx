@@ -6,7 +6,7 @@ import { Bold, Italic, Underline, Strikethrough, Highlighter, Copy, Scissors, Cl
 import { clipboardContents, writeClipboard } from '../lib/clipboard.ts';
 import { documentText, type Page, type Review } from '../lib/model.ts';
 import { markForReview } from '../lib/store.ts';
-import { COLOR_PALETTE, PENCIL_COLORS, FONT_FAMILIES, FONT_SIZES, floatingPosition, effectiveFontSize, isFontFamily, isTextColor, sameEditorSelection, selectionDocumentRange } from '../lib/editor-formatting.ts';
+import { COLOR_PALETTE, PENCIL_COLORS, FONT_FAMILIES, FONT_SIZES, floatingPosition, isFontFamily, isTextColor, sameEditorSelection, selectionDocumentRange } from '../lib/editor-formatting.ts';
 
 type Anchor = { left: number; right: number; top: number; bottom: number };
 type SelectionState = { from: number; to: number; anchor: Anchor; active: string; color: string; fontSize: string; fontFamily: string; highlight: string; underlineColor:string; strikeColor:string };
@@ -32,12 +32,12 @@ function selectionAppearance(editor: Editor): Pick<SelectionState, 'active' | 'c
   const styles = editor.getAttributes('textStyle');
   const location = editor.view.domAtPos(editor.state.selection.from);
   const element = location.node instanceof Element ? location.node : location.node.parentElement;
-  const renderedSize = element ? getComputedStyle(element).fontSize : '28px';
+  const renderedSize = element ? getComputedStyle(element).fontSize : '16px';
   const highlight = editor.getAttributes('highlight');
   return {
     active: ['bold', 'italic', 'underline', 'strike', 'highlight'].filter(mark => editor.isActive(mark)).join('|'),
     color: isTextColor(styles.color) ? styles.color : '#4e4d47',
-    fontSize: effectiveFontSize(styles) ?? renderedSize,
+    fontSize: typeof styles.fontSize === 'string' ? styles.fontSize : renderedSize,
     fontFamily: isFontFamily(styles.fontFamily) ? styles.fontFamily : 'handwriting',
     highlight: isTextColor(highlight.color) ? highlight.color : '#fff2a8',
     underlineColor: isTextColor(editor.getAttributes('underline').color) ? editor.getAttributes('underline').color : PENCIL_COLORS[0].underline,
@@ -50,13 +50,12 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
   const [hover, setHover] = useState<{ left: number; top: number; label: string } | null>(null);
   const selectionRef = useRef<SelectionState | null>(null);
   const [context, setContext] = useState<ContextState | null>(null);
-  const [viewportSize,setViewportSize] = useState({width:0,height:0});
   const contextRef = useRef<ContextState | null>(null);
   contextRef.current = context;
   const formatMenu = useRef<HTMLDivElement>(null);
   const contextMenu = useRef<HTMLDivElement>(null);
-  const [formatPosition, setFormatPosition] = useState({ left: 14, top: 14 });
-  const [contextPosition, setContextPosition] = useState({ left: 14, top: 14 });
+  const [formatPosition, setFormatPosition] = useState({ left: 8, top: 8 });
+  const [contextPosition, setContextPosition] = useState({ left: 8, top: 8 });
   const pointerSelecting = useRef(false);
   const dismissedSelection = useRef<string | null>(null);
   const composing = useRef(false);
@@ -240,8 +239,8 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       const style = getComputedStyle(node.parentElement!);
       const family = /Arial|Yu Gothic/i.test(style.fontFamily) ? 'Sans' : /Georgia|Yu Mincho/i.test(style.fontFamily) ? 'Serif' : 'Handwriting';
       const label = `${family} · ${parseFloat(style.fontSize)}px`;
-      const left = Math.max(14, Math.min(rect.left, window.innerWidth - 315));
-      const top = rect.top >= 66.5 ? rect.top - 56 : rect.bottom + 10.5;
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - 180));
+      const top = rect.top >= 38 ? rect.top - 32 : rect.bottom + 6;
       setHover(previous => previous?.label === label && previous.left === left && previous.top === top ? previous : { left, top, label });
     };
     const onPointerUp = () => { pointerSelecting.current = false; scheduleSelection(); };
@@ -292,7 +291,6 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
         dismissOutside();
       }
     };
-    const onViewportResize = () => { setViewportSize({width:window.innerWidth,height:window.visualViewport?.height ?? window.innerHeight}); scheduleSelection(); };
     const onWritingScroll = (event:Event) => {
       if (event.target !== dom.closest('.writing-scroll') && event.target !== document) return;
       // Floating controls dismiss; writing annotations themselves scroll natively.
@@ -314,8 +312,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     dom.addEventListener('copy', onCopy, true);
     dom.addEventListener('cut', onCut, true);
     document.addEventListener('selectionchange', scheduleSelection);
-    window.addEventListener('resize', onViewportResize);
-    window.visualViewport?.addEventListener('resize', onViewportResize);
+    window.addEventListener('resize', scheduleSelection);
     window.addEventListener('scroll', onWritingScroll, true);
     editor.on('selectionUpdate', scheduleSelection);
     editor.on('transaction', scheduleSelection);
@@ -336,8 +333,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       dom.removeEventListener('copy', onCopy, true);
       dom.removeEventListener('cut', onCut, true);
       document.removeEventListener('selectionchange', scheduleSelection);
-      window.removeEventListener('resize', onViewportResize);
-      window.visualViewport?.removeEventListener('resize', onViewportResize);
+      window.removeEventListener('resize', scheduleSelection);
       window.removeEventListener('scroll', onWritingScroll, true);
       editor.off('selectionUpdate', scheduleSelection);
       editor.off('transaction', scheduleSelection);
@@ -349,7 +345,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       const rect = formatMenu.current.getBoundingClientRect();
       setFormatPosition(floatingPosition(selection.anchor, rect.width, rect.height, window.innerWidth, window.visualViewport?.height ?? window.innerHeight));
     }
-  }, [selection, colorMenu, viewportSize]);
+  }, [selection, colorMenu]);
   useLayoutEffect(() => {
     if (colorMenu) paletteMenu.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
   }, [colorMenu]);
@@ -357,11 +353,11 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     if (!context || !contextMenu.current) return;
     const rect = contextMenu.current.getBoundingClientRect();
     setContextPosition({
-      left: Math.max(14, Math.min(context.left, window.innerWidth - rect.width - 14)),
-      top: Math.max(14, Math.min(context.top, (window.visualViewport?.height ?? window.innerHeight) - rect.height - 14)),
+      left: Math.max(8, Math.min(context.left, window.innerWidth - rect.width - 8)),
+      top: Math.max(8, Math.min(context.top, (window.visualViewport?.height ?? window.innerHeight) - rect.height - 8)),
     });
-    if (!contextMenu.current.contains(document.activeElement)) contextMenu.current.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
-  }, [context, viewportSize]);
+    contextMenu.current.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+  }, [context]);
 
   function menuKey(event: React.KeyboardEvent<HTMLDivElement>) {
     if (!contextMenu.current) return;
@@ -379,7 +375,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
   const hasSelection = !!selectionRef.current && selectionRef.current.to > selectionRef.current.from;
   return <>
     {hover && !selection && !context && <div className="text-style-hint" role="tooltip" style={{ left: hover.left, top: hover.top }}>{hover.label}</div>}
-    {selection && editable && !context && <div ref={formatMenu} className="selection-format-menu" role="toolbar" aria-label="Format writing" aria-orientation="horizontal" style={{ position: 'fixed', ...formatPosition, maxHeight:Math.max(96,(window.visualViewport?.height ?? window.innerHeight)-28) }} onKeyDown={event => {
+    {selection && editable && !context && <div ref={formatMenu} className="selection-format-menu" role="toolbar" aria-label="Format writing" aria-orientation="horizontal" style={{ position: 'fixed', ...formatPosition }} onKeyDown={event => {
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
         if (colorMenu) { const kind = colorMenu; setColorMenu(null); formatMenu.current?.querySelector<HTMLButtonElement>(`[aria-label="${paletteLabel(kind)}"]`)?.focus(); }
@@ -392,15 +388,15 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       const next = event.key === 'ArrowRight' ? (index + 1) % controls.length : event.key === 'ArrowLeft' ? (index - 1 + controls.length) % controls.length : event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1 : -1;
       if (next >= 0 && controls.length) { event.preventDefault(); event.stopPropagation(); controls[next]?.focus({ preventScroll: true }); }
     }}>
-      <button type="button" className="format-toggle" aria-label="Bold" title="Bold" aria-pressed={active('bold')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleBold(); })}><Bold size={28} /></button>
-      <button type="button" className="format-toggle" aria-label="Italic" title="Italic" aria-pressed={active('italic')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleItalic(); })}><Italic size={28} /></button>
-      <button type="button" className="format-toggle format-color-trigger" style={{ color:active('underline') ? selection.underlineColor : undefined }} aria-label="Underline" title="Underline" aria-pressed={active('underline')} onMouseDown={event => event.preventDefault()} aria-haspopup="menu" aria-expanded={colorMenu === 'underline'} onClick={() => setColorMenu(menu => menu === 'underline' ? null : 'underline')}><Underline size={28} /><ChevronDown size={17.5} /></button>
-      <button type="button" className="format-toggle format-color-trigger" style={{ color:active('strike') ? selection.strikeColor : undefined }} aria-label="Strikethrough" title="Strikethrough" aria-pressed={active('strike')} onMouseDown={event => event.preventDefault()} aria-haspopup="menu" aria-expanded={colorMenu === 'strike'} onClick={() => setColorMenu(menu => menu === 'strike' ? null : 'strike')}><Strikethrough size={28} /><ChevronDown size={17.5} /></button>
-      <button type="button" className="format-color-trigger" aria-label="Text color" title="Text color" aria-haspopup="menu" aria-expanded={colorMenu === 'text'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'text' ? null : 'text')}><span style={{ color: selection.color }}>A</span><ChevronDown size={17.5} /></button>
+      <button type="button" className="format-toggle" aria-label="Bold" title="Bold" aria-pressed={active('bold')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleBold(); })}><Bold size={16} /></button>
+      <button type="button" className="format-toggle" aria-label="Italic" title="Italic" aria-pressed={active('italic')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleItalic(); })}><Italic size={16} /></button>
+      <button type="button" className="format-toggle format-color-trigger" style={{ color:active('underline') ? selection.underlineColor : undefined }} aria-label="Underline" title="Underline" aria-pressed={active('underline')} onMouseDown={event => event.preventDefault()} aria-haspopup="menu" aria-expanded={colorMenu === 'underline'} onClick={() => setColorMenu(menu => menu === 'underline' ? null : 'underline')}><Underline size={16} /><ChevronDown size={10} /></button>
+      <button type="button" className="format-toggle format-color-trigger" style={{ color:active('strike') ? selection.strikeColor : undefined }} aria-label="Strikethrough" title="Strikethrough" aria-pressed={active('strike')} onMouseDown={event => event.preventDefault()} aria-haspopup="menu" aria-expanded={colorMenu === 'strike'} onClick={() => setColorMenu(menu => menu === 'strike' ? null : 'strike')}><Strikethrough size={16} /><ChevronDown size={10} /></button>
+      <button type="button" className="format-color-trigger" aria-label="Text color" title="Text color" aria-haspopup="menu" aria-expanded={colorMenu === 'text'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'text' ? null : 'text')}><span style={{ color: selection.color }}>A</span><ChevronDown size={10} /></button>
       <select className="format-family-select" aria-label="Font family" value={selection.fontFamily} onChange={event => { const value = event.currentTarget.value; if (isFontFamily(value)) format(current => { current.commands.setMark('textStyle', { fontFamily: value }); }); }}>{FONT_FAMILIES.map(family => <option key={family.value} value={family.value}>{family.name}</option>)}</select>
-      <select className="format-size-select" aria-label="Font size" value={selection.fontSize} onChange={event => { const value = event.currentTarget.value || null; format(current => { current.commands.setMark('textStyle', { fontSize: value, fontSizeVersion:2 }); }); }}><option value="">Size</option>{selection.fontSize && !FONT_SIZES.includes(selection.fontSize as typeof FONT_SIZES[number]) && <option value={selection.fontSize}>{parseFloat(selection.fontSize)}</option>}{FONT_SIZES.map(size => <option key={size} value={size}>{size.slice(0, -2)}</option>)}</select>
-      <button type="button" className="format-color-trigger" aria-label="Highlight color" title="Highlight selected text" aria-haspopup="menu" aria-expanded={colorMenu === 'highlight'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'highlight' ? null : 'highlight')}><Highlighter size={28} /><ChevronDown size={17.5} /></button>
-      <button type="button" className="selection-review-action" disabled={marking || !hasSelection} onMouseDown={event => event.preventDefault()} onClick={() => void mark()}><Check size={26.25} />{marking ? 'Saving…' : 'Mark for review'}</button>
+      <select className="format-size-select" aria-label="Font size" value={selection.fontSize} onChange={event => { const value = event.currentTarget.value || null; format(current => { current.commands.setMark('textStyle', { fontSize: value }); }); }}><option value="">Size</option>{FONT_SIZES.map(size => <option key={size} value={size}>{size.slice(0, -2)}</option>)}</select>
+      <button type="button" className="format-color-trigger" aria-label="Highlight color" title="Highlight selected text" aria-haspopup="menu" aria-expanded={colorMenu === 'highlight'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'highlight' ? null : 'highlight')}><Highlighter size={16} /><ChevronDown size={10} /></button>
+      <button type="button" className="selection-review-action" disabled={marking || !hasSelection} onMouseDown={event => event.preventDefault()} onClick={() => void mark()}><Check size={15} />{marking ? 'Saving…' : 'Mark for review'}</button>
       {colorMenu && <div ref={paletteMenu} className="format-color-palette" role="menu" aria-label={`${paletteLabel(colorMenu)} options`} onKeyDown={event => {
         if (!paletteMenu.current) return;
         const options = Array.from(paletteMenu.current.querySelectorAll<HTMLButtonElement>('button'));
@@ -427,14 +423,14 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
         })}
       </div>}
     </div>}
-    {context && <div ref={contextMenu} className="editor-context-menu" role="menu" aria-label="Writing actions" onKeyDown={menuKey} style={{ position: 'fixed', ...contextPosition, maxHeight:Math.max(96,(window.visualViewport?.height ?? window.innerHeight)-28) }}>
-      <button type="button" className="editor-context-item" role="menuitem" onClick={() => void copy(true)}><Copy size={26.25} /><span>Copy</span><small className="editor-menu-shortcut">Ctrl/⌘ C</small></button>
-      <button type="button" className="editor-context-item" role="menuitem" onClick={() => void copy(false)}><Copy size={26.25} /><span>Copy without corrections</span></button>
-      <button type="button" className="editor-context-item" role="menuitem" disabled={!editable || !hasSelection} onClick={() => void cut()}><Scissors size={26.25} /><span>Cut</span><small className="editor-menu-shortcut">Ctrl/⌘ X</small></button>
-      <button type="button" className="editor-context-item" role="menuitem" disabled={!editable} onClick={() => void paste()}><Clipboard size={26.25} /><span>Paste</span><small className="editor-menu-shortcut">Ctrl/⌘ V</small></button>
-      <button type="button" className="editor-context-item" role="menuitem" onClick={() => { editor?.chain().focus().selectAll().run(); setContext(null); scheduleSelection(); }}><ScanText size={26.25} /><span>Select all</span><small className="editor-menu-shortcut">Ctrl/⌘ A</small></button>
+    {context && <div ref={contextMenu} className="editor-context-menu" role="menu" aria-label="Writing actions" onKeyDown={menuKey} style={{ position: 'fixed', ...contextPosition }}>
+      <button type="button" className="editor-context-item" role="menuitem" onClick={() => void copy(true)}><Copy size={15} /><span>Copy</span><small className="editor-menu-shortcut">Ctrl/⌘ C</small></button>
+      <button type="button" className="editor-context-item" role="menuitem" onClick={() => void copy(false)}><Copy size={15} /><span>Copy without corrections</span></button>
+      <button type="button" className="editor-context-item" role="menuitem" disabled={!editable || !hasSelection} onClick={() => void cut()}><Scissors size={15} /><span>Cut</span><small className="editor-menu-shortcut">Ctrl/⌘ X</small></button>
+      <button type="button" className="editor-context-item" role="menuitem" disabled={!editable} onClick={() => void paste()}><Clipboard size={15} /><span>Paste</span><small className="editor-menu-shortcut">Ctrl/⌘ V</small></button>
+      <button type="button" className="editor-context-item" role="menuitem" onClick={() => { editor?.chain().focus().selectAll().run(); setContext(null); scheduleSelection(); }}><ScanText size={15} /><span>Select all</span><small className="editor-menu-shortcut">Ctrl/⌘ A</small></button>
       <hr />
-      {editable && hasSelection && <button type="button" className="editor-context-item" role="menuitem" disabled={marking} onClick={() => void mark()}><Check size={26.25} /><span>{marking ? 'Saving…' : 'Mark for review'}</span></button>}
+      {editable && hasSelection && <button type="button" className="editor-context-item" role="menuitem" disabled={marking} onClick={() => void mark()}><Check size={15} /><span>{marking ? 'Saving…' : 'Mark for review'}</span></button>}
     </div>}
   </>;
 }

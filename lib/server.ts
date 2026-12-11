@@ -62,11 +62,10 @@ export function validateDocument(value: unknown): DocNode {
         }
         if (['textStyle','highlight','underline','strike'].includes(String(mark.type))) {
           const attrs = object(mark.attrs ?? {});
-          const allowed = mark.type === 'textStyle' ? ['color', 'fontSize', 'fontSizeVersion', 'fontFamily'] : ['color'];
+          const allowed = mark.type === 'textStyle' ? ['color', 'fontSize', 'fontFamily'] : ['color'];
           if (Object.keys(attrs).some(key => !allowed.includes(key))) fail(400, 'Unsupported text style attribute.');
           if (attrs.color !== undefined && attrs.color !== null && (typeof attrs.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(attrs.color))) fail(400, 'Text colors must be six-digit hex values.');
-          if (attrs.fontSize !== undefined && attrs.fontSize !== null && (typeof attrs.fontSize !== 'string' || !/^(?:(?:[89]|[1-5][0-9]|6[0-2])(?:\.(?:25|5|75))?|63)px$/.test(attrs.fontSize))) fail(400, 'Font size must be from 8px to 63px in quarter-pixel steps.');
-          if (attrs.fontSizeVersion !== undefined && attrs.fontSizeVersion !== null && attrs.fontSizeVersion !== 2) fail(400, 'Font size version must be 2 or null.');
+          if (attrs.fontSize !== undefined && attrs.fontSize !== null && (typeof attrs.fontSize !== 'string' || !/^(?:[89]|[12][0-9]|3[0-6])px$/.test(attrs.fontSize))) fail(400, 'Font size must be an integer from 8px to 36px.');
           if (attrs.fontFamily !== undefined && attrs.fontFamily !== null && !['handwriting','serif','sans'].includes(String(attrs.fontFamily))) fail(400, 'Choose a supported font family.');
         }
         if (mark.type === 'link') {
