@@ -8,6 +8,27 @@ const grain = graphiteGrain();
 type Stroke = { x: number; y: number; width: number; seed: number; teacher: boolean };
 type Drawing = { strokes: Stroke[]; clip: { x: number; y: number; width: number; height: number } };
 
+// Text ranges follow the actual font of nested runs, unlike an outer inline mark.
+function textRects(element: HTMLElement): DOMRect[] {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const rectangles: DOMRect[] = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    rectangles.push(...Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0));
+  }
+  rectangles.sort((a, b) => a.top - b.top || a.left - b.left);
+  const merged: DOMRect[] = [];
+  for (const rect of rectangles) {
+    const previous = merged[merged.length - 1];
+    if (previous && Math.abs(previous.top - rect.top) < .5 && Math.abs(previous.bottom - rect.bottom) < .5 && rect.left <= previous.right + 1) {
+      merged[merged.length - 1] = new DOMRect(previous.left, previous.top, Math.max(previous.right, rect.right) - previous.left, previous.height);
+    } else merged.push(rect);
+  }
+  return merged;
+}
+
 export default function PencilStrokeLayer({ editor }: { editor: Editor | null }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const [drawing, setDrawing] = useState<Drawing | null>(null);
@@ -32,7 +53,7 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
           if (!teacher && strike && element.parentElement?.closest('.correction-original,s,del')) return;
           if (!strike && !title && element.parentElement?.closest('u,a')) return;
           if (!element.textContent?.trim() || getComputedStyle(element).display === 'none') return;
-          for (const rect of element.getClientRects()) {
+          for (const rect of title ? element.getClientRects() : textRects(element)) {
             if (rect.width < 1 || rect.bottom < clip.y || rect.top > clip.y + clip.height) continue;
             const x = rect.left;
             const y = strike ? rect.top + rect.height * .55 : rect.bottom - (title ? 3 : 2);
@@ -77,14 +98,14 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
   return <svg className="pencil-stroke-layer" aria-hidden="true" focusable="false">
     <defs>
       <pattern id={`${id}-grain`} width="32" height="32" patternUnits="userSpaceOnUse">
-        <rect width="32" height="32" fill="white" opacity=".13" />
+        <rect width="32" height="32" fill="white" opacity=".2" />
         {grain.map((dot, i) => <circle key={i} cx={dot.x} cy={dot.y} r={dot.radius} fill="white" opacity={dot.opacity} />)}
       </pattern>
       <mask id={`${id}-mask`} maskUnits="userSpaceOnUse" x="-4" y="-6" width="100%" height="12"><rect x="-4" y="-6" width="100%" height="12" fill={`url(#${id}-grain)`} /></mask>
       <clipPath id={`${id}-clip`}><rect {...drawing.clip} /></clipPath>
     </defs>
     <g clipPath={`url(#${id}-clip)`}>
-      {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-mask)`} data-pencil-kind={stroke.teacher ? 'teacher' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.teacher ? '#b34e42' : '#625f54'} strokeWidth={stroke.width < 45 ? 1.65 : 2.3} strokeLinecap="round" strokeLinejoin="round" /></g>)}
+      {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-mask)`} data-pencil-kind={stroke.teacher ? 'teacher' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.teacher ? '#b34e42' : '#625f54'} strokeWidth={stroke.width < 45 ? 1.8 : 2.8} strokeLinecap="round" strokeLinejoin="round" /></g>)}
     </g>
   </svg>;
 }
