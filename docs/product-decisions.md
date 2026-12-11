@@ -16,6 +16,8 @@ The browser app is the current iteration surface. Keep desktop/mobile behavior i
 
 ## Visual direction
 
+Keep only the tips of the side sticky tabs visible at rest. Approaching their edge region slides them into view with a short transform animation; keyboard focus and pinned drawers also reveal them. Respect reduced-motion preferences. Remove the vertical red paper margin, underline H1 text, and keep the native underline caret consistent across text descendants and empty lines (including the editor gap cursor).
+
 Excalidraw is the reference for a loose, minimal, paper-like feeling. The entire writing surface is paper, with a single continuous ruling layer independent of editor elements, headings, images or formatting. Do not restart ruling inside paragraphs. Keep small handwritten English/Japanese and graphite ink. Tilted folder tabs reveal My notes/Teacher's notes drawers at the left edge; Sources lives at the right. Keep controls out of the writing until hovered, focused or selected. No static formatting toolbar, Ctrl K label or block hint.
 
 Selected text opens a toolbar above the selection for bold/italic/underline, font family, color, font size and highlight. Background color means text highlight, not a new paragraph/card background. Use familiar Markdown typing shortcuts, including # + space; also honor the requested #text heading conversion on Enter. Preserve Japanese IME composition.
