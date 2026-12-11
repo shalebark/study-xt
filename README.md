@@ -1,3 +1,49 @@
 # study-xt
 
-A browser-first Japanese study notebook with inline teacher corrections, nested pages, sources, and offline editing.
+A browser-first Japanese study notebook. Write on a continuous page, attach sources, mark a version for review, and receive red-pen corrections on that same page. Original writing stays intact. Teacher notes are readable by the learner and writable only through the teacher API/MCP credential.
+
+## First version
+
+- Nested pages, linked child pages, search and Markdown editing shortcuts.
+- Inline corrections and margin explanations, with original and annotated clipboard exports.
+- Read-only teacher pages and sources, enforced on the server.
+- Local IndexedDB saving, offline edits, queued reviews/uploads and conflict copies.
+- Text, audio, image and PDF sources; timestamped transcript playback.
+- A pen/stylus pad that saves ink strokes and a preview. It does not recognize handwriting.
+- Authenticated REST APIs and MCP tools. Manual review only: marking a page does not call an AI service.
+
+The browser is the current product surface. Desktop/mobile share its data and interaction contracts; native binaries are not part of this iteration. See `docs/platform-parity.md`.
+
+## Development
+
+Requires Node >=22.13 (Node 24 recommended) and npm.
+
+```sh
+npm ci
+# Create ignored .dev.vars with NOTEBOOK_LOCAL_PREVIEW=1 for loopback-only preview identity.
+npx wrangler d1 execute DB --local --config wrangler.local.jsonc --persist-to .wrangler/state --file drizzle/0000_notebook.sql
+npx wrangler d1 execute DB --local --config wrangler.local.jsonc --persist-to .wrangler/state --file drizzle/0001_hierarchy.sql
+npm run dev
+```
+
+The notebook runs at `http://127.0.0.1:5173`. Production uses Sites authentication, D1 for pages/reviews and R2 for uploaded files. Local and hosted data are separate. Schema migrations are included in the deployment artifact. The production service worker caches the application shell and static assets, never authenticated API responses.
+
+```sh
+npm run check
+npm test
+npm run build
+```
+
+## Teacher connection
+
+`POST /mcp` supports discovery, initialization and tool calls. Reading requires an authenticated Site identity or the teacher bearer. Mutations additionally require `Authorization: Bearer <TEACHER_TOKEN>`. The browser never receives that credential. An ordinary signed-in student cannot write teacher pages, change ownership or inject review results.
+
+For a credentialed desktop MCP client, run `node scripts/mcp-bridge.mjs`. Its ignored `.teacher-connection.json` contains `origin`, `teacherToken`, and an optional `siteToken` accepted by the private Site gateway. Do not commit or print it. The generated hosted plugin supports authenticated reads; installing that plugin alone does not configure teacher-write access.
+
+`node scripts/teacher.mjs list_review_queue` reads pending submissions. Other calls accept a JSON argument file: `node scripts/teacher.mjs read_page work/request.json`. Add `--local` for preview. `review_page` requires the exact snapshot hash and UTF-16 quote offsets. `write_teacher_page` maintains teacher notes from actual observed evidence.
+
+## Privacy and content
+
+The source repository is public; real notebook records, podcast audio/transcripts and credentials are excluded. The supplied pilot can be imported into private storage with `node scripts/import-pilot.mjs --local` or without `--local` for the hosted notebook once deployed. Raw ASR remains labeled unverified and is kept separate from learner writing. Offline audio is available for files retained in local storage; server-only audio needs connectivity.
+
+This first version is for one owner-private notebook. Do not make it public or add additional learners without implementing explicit workspace membership and per-record tenant authorization.
