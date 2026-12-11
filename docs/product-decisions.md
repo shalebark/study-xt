@@ -20,7 +20,7 @@ Excalidraw is the reference for a loose, minimal, paper-like feeling. The entire
 
 Selected text opens a toolbar above the selection for bold/italic/underline, font family, color, font size and highlight. Background color means text highlight, not a new paragraph/card background. Use familiar Markdown typing shortcuts, including # + space; also honor the requested #text heading conversion on Enter. Preserve Japanese IME composition.
 
-The writing default is 16px, with every integer size from 8px to 36px selectable. Student handwriting uses Zen Kurenaido first so Latin glyphs stay clear of the native caret; Caveat remains on the folder tabs. Teacher writing uses locally bundled Klee One, separately measured for annotation placement. The font's OFL license is distributed at `/licenses/Klee-One-OFL.txt`.
+The writing default is 16px, with every integer size from 8px to 36px selectable. Preserve the original Caveat English letterforms and spacing, with Zen Kurenaido covering Japanese. Use the browser's native underline caret where `caret-shape: underscore` is supported, so the vertical caret does not cross the handwriting. Unsupported browsers retain their normal native caret; do not replace the font or emulate input with a custom cursor. Teacher writing uses locally bundled Klee One, separately measured for annotation placement. Its OFL license is distributed at `/licenses/Klee-One-OFL.txt`.
 
 Remove the former Tsuzuri name and icon. No replacement logo, slogans, motivational footer, tape decoration or promotional review section. The main purpose of the screen is writing.
 

@@ -117,7 +117,7 @@ export function documentHtml(doc: DocNode, corrections: Correction[] = [], reque
         const color = mark.attrs?.color, size = mark.attrs?.fontSize, family = mark.attrs?.fontFamily;
         if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) styles.push(`color:${color}`);
         if (typeof size === 'string' && /^(?:[89]|[12][0-9]|3[0-6])px$/.test(size)) styles.push(`font-size:${size}`);
-        if (family === 'handwriting') styles.push('font-family:Zen Kurenaido,Caveat,cursive');
+        if (family === 'handwriting') styles.push('font-family:Caveat,Zen Kurenaido,cursive');
         if (family === 'serif') styles.push('font-family:Georgia,Yu Mincho,serif');
         if (family === 'sans') styles.push('font-family:Arial,Yu Gothic,sans-serif');
         if (styles.length) html = `<span style="${styles.join(';')}">${html}</span>`;

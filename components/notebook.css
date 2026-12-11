@@ -9,6 +9,9 @@
 .page-title:focus-visible { outline:none; }.page-title::placeholder { color:#6a6a61; }
 .read-only-label { position:absolute; top:-22px; right:0; display:flex; align-items:center; gap:4px; color:#6a6a61; font:12px/1.5 var(--font-ui); }
 .page-editor { position:relative; }
+@supports (caret-shape:underscore) {
+  .notebook-paper:not(.teacher-paper) .page-title,.notebook-paper:not(.teacher-paper) .editor-surface .tiptap { caret-shape:underscore; }
+}
 .editor-surface { min-width:0; background:none; }
 .editor-surface .tiptap { position:relative; min-height:calc(100dvh - 210px); padding:0; outline:0; background:none; color:#6a6a61; caret-color:#975b4d; font:400 16px/30px var(--font-writing); overflow-wrap:anywhere; }
 .editor-surface .tiptap p { min-height:30px; margin:0; background:none; font:inherit; line-height:30px; }

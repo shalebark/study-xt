@@ -184,8 +184,8 @@ test('clipboard preserves every supported 8px–36px size and rejects injected o
   }
 });
 
-test('handwriting copies use the same Zen Kurenaido-first order as the student editor',()=>{
+test('handwriting copies preserve the original Caveat-first order of the student editor',()=>{
   const doc=textDocument('English and 日本語');
   doc.content![0].content![0].marks=[{type:'textStyle',attrs:{fontFamily:'handwriting'}}];
-  assert.match(documentHtml(doc),/font-family:Zen Kurenaido,Caveat,cursive/);
+  assert.match(documentHtml(doc),/font-family:Caveat,Zen Kurenaido,cursive/);
 });
