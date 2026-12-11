@@ -33,3 +33,5 @@ Keep network requests, whole-app rendering and unnecessary saves out of the keys
 ## Editing references
 
 The interaction research uses Notion's official [writing/editing guide](https://www.notion.com/help/writing-and-editing-basics) and [text styling guide](https://www.notion.com/help/customize-and-style-your-content). This app follows selected-text formatting and Markdown typing while honoring the learner's specific changes: side-folder page creation, compact #text conversion, explicit font sizes and selected-passage review actions.
+
+Formatting opens at a plain text cursor as well as a selected passage. The font controls show the resolved current size rather than an unspecified Size label. With no formatting bar open, hovering over writing shows a small non-interactive font-family and size label without changing the cursor or text.

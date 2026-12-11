@@ -162,3 +162,4 @@
   .navigation-reveal:hover .student-tab,.navigation-reveal:focus-within .student-tab,.navigation-reveal.is-revealed .student-tab { transform:rotate(-2deg); }
   .sources-reveal:hover .sources-tab,.sources-reveal:focus-within .sources-tab,.sources-reveal.is-revealed .sources-tab { transform:rotate(2deg); }
 }
+.text-style-hint { position:fixed; z-index:89; pointer-events:none; padding:3px 9px; border:1px solid #bbc5af; border-radius:4px 7px 3px 6px; background:#fcfbf3fa; box-shadow:1px 2px 0 #d8dfcd77; color:#6a6a61; font:14px/1.5 var(--font-ui); white-space:nowrap; }
