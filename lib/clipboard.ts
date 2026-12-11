@@ -28,7 +28,11 @@ export function combinedCompletedReview(page: Page): Review | undefined {
     if (coveredUntil >= target.end) continue;
     effective.push(review);
     for (const correction of review.corrections) {
-      const superseded = newerTargets.some(t => correction.start === correction.end ? correction.start >= t.start && correction.start <= t.end : correction.start < t.end && correction.end > t.start);
+      const superseded = newerTargets.some(t => correction.start === correction.end
+        // A shared endpoint does not transfer an insertion to the adjacent
+        // passage. Its owning review scope must overlap the newer scope.
+        ? t.start < target.end && t.end > target.start && correction.start >= t.start && correction.start <= t.end
+        : correction.start < t.end && correction.end > t.start);
       const overlaps = corrections.some(c => (c.start < correction.end && c.end > correction.start) || (c.start === c.end && correction.start === correction.end && c.start === correction.start));
       if (!superseded && !overlaps) corrections.push({ ...correction, id: `${review.id}_${correction.id}` });
     }

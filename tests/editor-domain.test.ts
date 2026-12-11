@@ -147,3 +147,26 @@ test('a clean newer review supersedes older corrections and notes in its target'
   const combined=combinedCompletedReview(page)!;assert.deepEqual(combined.corrections,[]);
   const copied=clipboardContents(page,true);assert.match(copied.text,/No corrections this time/);assert.doesNotMatch(copied.text,/Older correction|Review of the submitted/);
 });
+
+test('adjacent target reviews retain the prior passage terminal insertion and its note',()=>{
+  const page=reviewedPage('猫が好き犬も好き',[{id:'period',start:4,end:4,quote:'',replacement:'。',explanation:'First passage punctuation.'}]);
+  const original=page.reviews[0];
+  original.target={start:0,end:4,quote:'猫が好き'};
+  page.reviews.push({...original,id:'adjacent',submittedAt:2,target:{start:4,end:8,quote:'犬も好き'},corrections:[],summary:'Adjacent passage is fine.'});
+  const combined=combinedCompletedReview(page)!;
+  assert.equal(combined.corrections.length,1);
+  const copied=clipboardContents(page,true,{start:0,end:4});
+  assert.match(copied.text,/猫が好き\[insert: 。\]/);
+  assert.match(copied.text,/First passage punctuation/);
+  assert.match(copied.html,/<ins[^>]*>。<\/ins>/);
+});
+
+test('same or overlapping newer target reviews still supersede terminal insertions',()=>{
+  for(const target of [{start:0,end:4,quote:'猫が好き'},{start:2,end:4,quote:'好き'}]){
+    const page=reviewedPage('猫が好き犬も好き',[{id:'period',start:4,end:4,quote:'',replacement:'。',explanation:'Old punctuation correction.'}]);
+    const original=page.reviews[0];original.target={start:0,end:4,quote:'猫が好き'};
+    page.reviews.push({...original,id:'newer',submittedAt:2,target,corrections:[],summary:'Newer review.'});
+    assert.deepEqual(combinedCompletedReview(page)!.corrections,[]);
+    assert.doesNotMatch(clipboardContents(page,true,{start:0,end:4}).text,/insert:|Old punctuation/);
+  }
+});
