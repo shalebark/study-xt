@@ -9,10 +9,9 @@ A browser-first Japanese study notebook. Write on a continuous page, attach sour
 - Read-only teacher pages and sources, enforced on the server.
 - Local IndexedDB saving, offline edits, queued reviews/uploads and conflict copies.
 - Text, audio, image and PDF sources; timestamped transcript playback.
-- A pen/stylus pad that saves ink strokes and a preview. It does not recognize handwriting.
 - Authenticated REST APIs and MCP tools. Manual review only: marking a page does not call an AI service.
 
-The browser is the current product surface. Desktop/mobile share its data and interaction contracts; native binaries are not part of this iteration. See `docs/platform-parity.md`.
+The browser is the current product surface. Typing is the focus; pen/stylus input is deferred. Handwritten fonts and ruled paper remain part of the visual style. Desktop/mobile share its data and interaction contracts; native binaries are not part of this iteration. See `docs/platform-parity.md`.
 
 ## Development
 
@@ -36,9 +35,9 @@ npm run build
 
 ## Teacher connection
 
-`POST /mcp` supports discovery, initialization and tool calls. Reading requires an authenticated Site identity or the teacher bearer. Mutations additionally require `Authorization: Bearer <TEACHER_TOKEN>`. The browser never receives that credential. An ordinary signed-in student cannot write teacher pages, change ownership or inject review results.
+`POST /mcp` supports discovery, initialization and tool calls using the platform’s authenticated MCP connection. The separate `/api/teacher` surface requires `Authorization: Bearer <TEACHER_TOKEN>` and private Site service access. The browser never receives those credentials. An ordinary signed-in student cannot write teacher pages, change ownership or inject review results.
 
-For a credentialed desktop MCP client, run `node scripts/mcp-bridge.mjs`. Its ignored `.teacher-connection.json` contains `origin`, `teacherToken`, and an optional `siteToken` accepted by the private Site gateway. Do not commit or print it. The generated hosted plugin supports authenticated reads; installing that plugin alone does not configure teacher-write access.
+For a credentialed desktop MCP client, run `node scripts/mcp-bridge.mjs`. The bridge exposes MCP over stdio and calls the teacher API over HTTPS. Its ignored `.teacher-connection.json` contains `origin`, `teacherToken`, and an optional `siteToken` accepted by the private Site gateway. Do not commit or print it. The generated hosted plugin supports authenticated reads; installing that plugin alone does not configure teacher-write access. If tool schemas change, regenerate its checked catalog with `node --experimental-strip-types scripts/update-mcp-catalog.mjs`.
 
 `node scripts/teacher.mjs list_review_queue` reads pending submissions. Other calls accept a JSON argument file: `node scripts/teacher.mjs read_page work/request.json`. Add `--local` for preview. `review_page` requires the exact snapshot hash and UTF-16 quote offsets. `write_teacher_page` maintains teacher notes from actual observed evidence.
 

@@ -101,7 +101,6 @@ const InkImage = Image.extend({
 }).configure({ allowBase64: true, HTMLAttributes: { class: 'ink-block' } });
 
 type SlashMenu = { from: number; to: number; query: string; left: number; top: number };
-type InkInsertion = { pageId: string; src: string; strokes?: unknown; alt?: string };
 
 function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChild }: PageEditorProps) {
   const review = useMemo(() => latestCompletedReview(page), [page.reviews]);
@@ -118,7 +117,6 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
   const editorRef = useRef<Editor | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const editableRef = useRef(editable);
-  const pendingInkRef = useRef<InkInsertion | null>(null);
   editableRef.current = editable;
   const [slash, setSlash] = useState<SlashMenu | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -149,7 +147,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['https', 'http', 'mailto'] } }),
-      Placeholder.configure({ placeholder: readOnly ? 'The teacher has not written on this page yet.' : 'Start writing, or type / for a heading, list, or new page…' }),
+      Placeholder.configure({ placeholder: readOnly ? 'No teacher notes yet.' : 'Write here…  / for blocks' }),
       InkImage,
       CorrectionLayer,
     ],
@@ -160,10 +158,10 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
     editorProps: {
       attributes: { class: 'notebook-writing', spellcheck: 'false', role: 'textbox', 'aria-multiline': 'true', 'aria-readonly': String(!editable), 'aria-label': readOnly ? 'Teacher’s page, read only' : 'Your page', 'data-testid': 'page-writing' },
       handlePaste(_view, event) {
-        // Only PNG images created by our ink pad are accepted. Other pasted
-        // images may include arbitrary remote URLs or oversized payloads.
+        // Files belong in Sources. Existing ink blocks still render, while
+        // new handwriting input is deferred for this browser iteration.
         if (Array.from(event.clipboardData?.items ?? []).some(item => item.kind === 'file')) {
-          setAnnouncement('Attach files in Sources, or use the handwriting pad for ink.');
+          setAnnouncement('Attach files in Sources.');
           return true;
         }
         return false;
@@ -200,12 +198,6 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
       if (JSON.stringify(editor.getJSON()) !== desired) editor.chain().setMeta('addToHistory', false).setContent(page.content, { emitUpdate: false }).run();
       lastEmittedDocument.current = JSON.stringify(editor.getJSON());
     }
-    if (editable && pendingInkRef.current) {
-      const ink = pendingInkRef.current;
-      pendingInkRef.current = null;
-      editor.chain().focus().insertContent({ type: 'image', attrs: { src: ink.src, alt: ink.alt || 'Handwritten note', strokes: ink.strokes ?? null } }).run();
-      flush();
-    }
     if (!editable) setSlash(null);
   }, [editor, editable, page.content, readOnly, flush]);
 
@@ -218,33 +210,14 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
       flush();
       if (detail && editableRef.current && editorRef.current && !editorRef.current.isDestroyed) detail.content = editorRef.current.getJSON() as DocNode;
     };
-    const onInk = (event: Event) => {
-      const detail = (event as CustomEvent<InkInsertion>).detail;
-      const current = editorRef.current;
-      if (detail?.pageId !== page.id || readOnly || !current || current.isDestroyed) return;
-      if (typeof detail.src !== 'string' || detail.src.length > 3_000_000 || !/^data:image\/png;base64,[A-Za-z0-9+/=\s]+$/.test(detail.src)) {
-        setAnnouncement('This ink image could not be inserted. Try a smaller drawing.');
-        return;
-      }
-      if (!editableRef.current) {
-        pendingInkRef.current = detail;
-        setRequestedSnapshot(false);
-        setWritingMode(true);
-        return;
-      }
-      current.chain().focus().insertContent({ type: 'image', attrs: { src: detail.src, alt: detail.alt || 'Handwritten note', strokes: detail.strokes ?? null } }).run();
-      flush();
-    };
     window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('notebook:flush-editor', onFlush);
-    window.addEventListener('notebook:insert-ink', onInk);
     return () => {
       flush();
       window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('notebook:flush-editor', onFlush);
-      window.removeEventListener('notebook:insert-ink', onInk);
     };
   }, [page.id, readOnly, flush]);
 
@@ -293,7 +266,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
     { name: 'Bullet list', hint: '- + space', icon: List, run: (e: Editor) => e.chain().focus().toggleBulletList().run() },
     { name: 'Numbered list', hint: '1. + space', icon: ListOrdered, run: (e: Editor) => e.chain().focus().toggleOrderedList().run() },
     { name: 'Quote', hint: '> + space', icon: Quote, run: (e: Editor) => e.chain().focus().toggleBlockquote().run() },
-    ...(onInsertChild ? [{ name: 'Page', hint: 'A page inside this page', icon: Plus, run: (_e: Editor) => { flush(); onInsertChild(); return true; } }] : []),
+    ...(onInsertChild ? [{ name: 'Page', hint: 'New subpage', icon: Plus, run: (_e: Editor) => { flush(); onInsertChild(); return true; } }] : []),
   ], [onInsertChild, flush]);
   const filteredCommands = commands.filter(command => !slash?.query || command.name.toLowerCase().includes(slash.query));
   useEffect(() => { setSlashIndex(0); }, [slash?.query]);
@@ -339,17 +312,15 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
 
   return <div className={`page-editor${displayReview ? ' is-reviewed' : ''}${readOnly ? ' is-readonly' : ''}`} ref={rootRef}>
     {showCorrections && review && <div className="review-version-banner" role="status">
-      {displayReview ? <><Eye size={15} /><span>Reviewed version · your original is preserved</span>{!readOnly && <button type="button" onClick={() => { setRequestedSnapshot(false); setWritingMode(true); }}>Edit my writing</button>}</> : <><Pencil size={15} /><span>{changedSinceReview ? 'Your writing has changed since this review.' : 'You’re editing your original writing.'}</span><button type="button" onClick={() => { flush(); setWritingMode(false); setRequestedSnapshot(true); }}>View reviewed version</button></>}
+      {displayReview ? <><Eye size={14} /><span>Reviewed copy</span>{!readOnly && <button type="button" onClick={() => { setRequestedSnapshot(false); setWritingMode(true); }}>Edit original</button>}</> : <><Pencil size={14} /><span>{changedSinceReview ? 'Original · edited since review' : 'Original'}</span><button type="button" onClick={() => { flush(); setWritingMode(false); setRequestedSnapshot(true); }}>View corrections</button></>}
     </div>}
     {editable && <div className="editor-toolbar" role="toolbar" aria-label="Format writing" data-active-formats={toolbarState}>
       {toolbarButton('Bold (Ctrl/⌘ B)', Bold, e => e.chain().focus().toggleBold().run(), editor?.isActive('bold'))}
       {toolbarButton('Italic (Ctrl/⌘ I)', Italic, e => e.chain().focus().toggleItalic().run(), editor?.isActive('italic'))}
       <span className="toolbar-divider" aria-hidden="true" />
-      {toolbarButton('Heading 1', Heading1, e => e.chain().focus().toggleHeading({ level: 1 }).run(), editor?.isActive('heading', { level: 1 }))}
       {toolbarButton('Heading 2', Heading2, e => e.chain().focus().toggleHeading({ level: 2 }).run(), editor?.isActive('heading', { level: 2 }))}
       {toolbarButton('Bullet list', List, e => e.chain().focus().toggleBulletList().run(), editor?.isActive('bulletList'))}
       {toolbarButton('Numbered list', ListOrdered, e => e.chain().focus().toggleOrderedList().run(), editor?.isActive('orderedList'))}
-      {toolbarButton('Quote', Quote, e => e.chain().focus().toggleBlockquote().run(), editor?.isActive('blockquote'))}
       <span className="toolbar-divider" aria-hidden="true" />
       {toolbarButton('Undo', Undo2, e => e.chain().focus().undo().run())}
       {toolbarButton('Redo', Redo2, e => e.chain().focus().redo().run())}
@@ -362,7 +333,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, onInsertChil
       {displayReview && <ReviewMargin review={review!} />}
     </div>
     {slash && editable && filteredCommands.length > 0 && <div className="slash-menu" id={`slash-menu-${page.id}`} role="listbox" aria-label="Insert a block" style={{ left: slash.left, top: slash.top }}>
-      <div className="slash-menu-label">Add to your page</div>
+      <div className="slash-menu-label">Blocks</div>
       {filteredCommands.map((command, index) => <button type="button" role="option" id={`slash-command-${page.id}-${index}`} aria-selected={index === slashIndex} key={command.name} onMouseDown={event => event.preventDefault()} onClick={() => runSlash(index)}><command.icon size={18} /><span>{command.name}<small>{command.hint}</small></span></button>)}
     </div>}
     <span className="sr-only" aria-live="polite">{announcement}</span>
@@ -388,7 +359,7 @@ function ReviewedDocument({ review }: { review: Review }) {
 function ReviewMargin({ review }: { review: Review }) {
   const corrections = [...review.corrections].sort((a, b) => a.start - b.start || a.end - b.end);
   return <aside className="review-margin" aria-label="Teacher’s corrections">
-    <p className="review-margin-label">Teacher’s red pen</p>
+    <p className="review-margin-label">Corrections</p>
     {review.summary && <p className="review-summary">{review.summary}</p>}
     {corrections.map((correction, index) => <div className="review-note" id={`review-note-${correction.id}`} tabIndex={-1} key={correction.id}>
       <span className="review-note-number">{index + 1}</span>

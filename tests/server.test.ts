@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { handleApi, handleMcp, allPages, runTool, hasTeacherAccess, type NotebookEnv } from '../lib/server.ts';
+import { handleApi, handleMcp, allPages, runTool, hasTeacherAccess, toolsList, type NotebookEnv } from '../lib/server.ts';
 import { textDocument, documentText, hashDocument, validateCorrections } from '../lib/model.ts';
 function setup() {
   const sqlite=new DatabaseSync(':memory:');
@@ -75,4 +75,7 @@ test('hosted anonymous requests have no localhost auth fallback',async()=>{
 });
 test('correction validation rejects overlaps and unmatched quotes',()=>{
   assert.throws(()=>validateCorrections('abc',[{id:'a',start:0,end:2,quote:'ab',replacement:'x',explanation:''},{id:'b',start:1,end:3,quote:'bc',replacement:'y',explanation:''}]),/overlap/);
+});
+test('stdio MCP catalog matches the server tool schemas',()=>{
+  assert.deepEqual(JSON.parse(readFileSync(new URL('../lib/mcp-tools.json',import.meta.url),'utf8')),toolsList);
 });

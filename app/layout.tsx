@@ -5,14 +5,14 @@ import OfflineSupport from '../components/offline-support';
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Tsuzuri · Japanese notebook",
-  description: "Your Japanese, on paper. A notebook with sources close by and room for your teacher’s red pen.",
+  title: "Study notebook",
+  description: "Notes, sources and teacher corrections.",
   other: {
     "study-xt-shell": "1",
   },
   icons: {
-    icon: "/favicon.svg",
-    shortcut: "/favicon.svg",
+    icon: "data:,",
+    shortcut: "data:,",
   },
 };
 

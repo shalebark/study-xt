@@ -5,10 +5,11 @@ export function connection(local = process.env.NOTEBOOK_LOCAL === '1') {
 }
 export async function teacherCall(name,args={},local=false) {
   const c=connection(local);
-  const response=await fetch(`${c.origin}/mcp`,{method:'POST',headers:{...c.headers,'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',params:{name,arguments:args}})});
+  // The hosted /mcp gateway expects platform OAuth. The credentialed bridge uses
+  // the separate teacher REST surface, which accepts private service access.
+  const response=await fetch(`${c.origin}/api/teacher`,{method:'POST',headers:{...c.headers,'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({name,arguments:args})});
   if (!response.ok) throw new Error(`Notebook access failed (${response.status}).`);
   const data=await response.json();
-  if (data.error) throw new Error(data.error.message);
-  if (data.result?.isError) throw new Error(data.result.content?.map(c=>c.text??'').join('\n')||'Tool failed.');
-  return data.result;
+  if (data.error) throw new Error(typeof data.error==='string'?data.error:data.error.message);
+  return {content:[{type:'text',text:JSON.stringify(data)}]};
 }

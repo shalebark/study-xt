@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-:root { color-scheme: light; --paper:#fffef9; --desk:#f4f2ec; --sidebar:#eeede6; --ink:#35413f; --muted:#7b8179; --line:#deded3; --red:#a84e43; --red-wash:#f6eae4; --green:#527261; --font-ui: "Inter", "Segoe UI", sans-serif; --font-writing: "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", Georgia, serif; --font-hand: "Caveat", "Segoe Print", "Bradley Hand", cursive; }
+:root { color-scheme: light; --paper:#fcfcf8; --desk:#fcfcf8; --sidebar:#f7f7f1; --ink:#4e5548; --muted:#858d7a; --line:#e7eadf; --rule:#d9e1d1; --red:#ac6755; --font-ui:"Inter","Segoe UI",sans-serif; --font-writing:"Caveat","Zen Kurenaido","Segoe Print",cursive; --font-hand:"Caveat","Zen Kurenaido","Segoe Print",cursive; }
 * { box-sizing:border-box; }
 html,body { margin:0; min-height:100%; }
 body { color:var(--ink); background:var(--desk); font:16px/1.5 var(--font-ui); -webkit-font-smoothing:antialiased; }
