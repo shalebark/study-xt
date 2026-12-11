@@ -9,20 +9,21 @@ export default function WritingCaret({ editor }: { editor: Editor | null }) {
   useEffect(() => {
     if (!editor) return;
     const dom = editor.view.dom;
+    const root = dom.closest<HTMLElement>('.page-editor');
+    if (!root) return;
     let frame = 0, composing = false, revision = 0;
     const hide = () => { dom.classList.remove('has-writing-caret'); setPoint(null); };
     const update = () => {
       if (editor.isDestroyed || !editor.isEditable || !dom.contains(document.activeElement) || !document.hasFocus() || composing || editor.view.composing || !editor.state.selection.empty || !editor.state.selection.$from.parent.isTextblock) { hide(); return; }
       try {
         const rect = editor.view.coordsAtPos(editor.state.selection.from);
-        const bounds = dom.getBoundingClientRect();
-        if (rect.bottom < Math.max(0, bounds.top) || rect.top > Math.min(window.innerHeight, bounds.bottom)) { hide(); return; }
+        const origin = root.getBoundingClientRect();
         const location = editor.view.domAtPos(editor.state.selection.from);
         const element = location.node instanceof Element ? location.node : location.node.parentElement;
         const size = element ? parseFloat(getComputedStyle(element).fontSize) : 16;
         dom.classList.add('has-writing-caret');
         const height = Math.max(8, Math.min(rect.bottom - rect.top, size * 1.15));
-        setPoint({ left: rect.left, top: rect.bottom - height, height, revision: ++revision });
+        setPoint({ left: rect.left - origin.left, top: rect.bottom - height - origin.top, height, revision: ++revision });
       } catch { hide(); }
     };
     const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(update); };
@@ -31,13 +32,16 @@ export default function WritingCaret({ editor }: { editor: Editor | null }) {
     editor.on('transaction', schedule);
     const listeners: [EventTarget, string, EventListener, boolean?][] = [
       [document, 'selectionchange', schedule], [document, 'focusin', schedule], [document, 'focusout', schedule],
-      [window, 'blur', hide], [window, 'focus', schedule], [window, 'resize', schedule], [window, 'scroll', schedule, true],
+      [window, 'blur', hide], [window, 'focus', schedule], [window, 'resize', schedule],
       [dom, 'compositionstart', start], [dom, 'compositionend', end],
     ];
-    if (window.visualViewport) listeners.push([window.visualViewport, 'resize', schedule], [window.visualViewport, 'scroll', schedule]);
+    if (window.visualViewport) listeners.push([window.visualViewport, 'resize', schedule]);
     for (const [target, name, listener, capture] of listeners) target.addEventListener(name, listener, capture);
+    const resize = new ResizeObserver(schedule);
+    resize.observe(dom);
     schedule();
     return () => {
+      resize.disconnect();
       cancelAnimationFrame(frame); dom.classList.remove('has-writing-caret');
       editor.off('transaction', schedule);
       for (const [target, name, listener, capture] of listeners) target.removeEventListener(name, listener, capture);

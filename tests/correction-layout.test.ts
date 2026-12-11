@@ -99,3 +99,22 @@ test('labels stay within the viewport when an anchor is partly scrolled out', ()
   assert.ok(label.rect.top >= visible.top);
   assert.ok(label.rect.bottom <= visible.bottom);
 });
+
+test('document-sized layout keeps teacher labels for passages far outside the visible viewport',()=>{
+  const first=rect(80,1800,90,18),last=rect(80,5400,90,18);
+  const labels=layoutCorrectionAnnotations([measured('first',first),measured('last',last)],[first,last],rect(-100,-27,900,6000),rect(0,0,700,5900));
+  assert.equal(labels.length,2);
+  assert.ok(labels.find(label=>label.id==='first')!.rect.top>1700);
+  assert.ok(labels.find(label=>label.id==='last')!.rect.top>5300);
+});
+
+test('moving the complete document coordinate frame preserves placements and leader geometry',()=>{
+  const anchor=rect(100,1800,45,18),above=rect(70,1778,250,18),continuation=rect(146,1800,130,18);
+  const documentBounds=rect(0,-27,500,6000),documentWriting=rect(50,0,350,5900),shift=-1450;
+  const translated=(value:AnnotationRect)=>rect(value.left,value.top+shift,value.width,value.height);
+  const [before]=layoutCorrectionAnnotations([measured('a',anchor)],[anchor,above,continuation],documentBounds,documentWriting);
+  const [after]=layoutCorrectionAnnotations([measured('a',translated(anchor))],[anchor,above,continuation].map(translated),translated(documentBounds),translated(documentWriting));
+  assert.equal(after.placement,before.placement);assert.equal(after.compact,before.compact);
+  assert.deepEqual(after.rect,translated(before.rect));
+  assert.deepEqual(after.leader,before.leader.map(point=>({...point,y:point.y+shift})));
+});

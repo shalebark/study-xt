@@ -291,6 +291,12 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
         dismissOutside();
       }
     };
+    const onWritingScroll = (event:Event) => {
+      if (event.target !== dom.closest('.writing-scroll') && event.target !== document) return;
+      // Floating controls dismiss; writing annotations themselves scroll natively.
+      dismissedSelection.current = `${editor.state.selection.from}:${editor.state.selection.to}`;
+      setHover(null); setContext(null); setSelection(null); setColorMenu(null); selectionRef.current = null;
+    };
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('pointermove', onHover);
     dom.addEventListener('pointerleave', clearHover);
@@ -307,7 +313,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     dom.addEventListener('cut', onCut, true);
     document.addEventListener('selectionchange', scheduleSelection);
     window.addEventListener('resize', scheduleSelection);
-    window.addEventListener('scroll', scheduleSelection, true);
+    window.addEventListener('scroll', onWritingScroll, true);
     editor.on('selectionUpdate', scheduleSelection);
     editor.on('transaction', scheduleSelection);
     return () => {
@@ -328,7 +334,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       dom.removeEventListener('cut', onCut, true);
       document.removeEventListener('selectionchange', scheduleSelection);
       window.removeEventListener('resize', scheduleSelection);
-      window.removeEventListener('scroll', scheduleSelection, true);
+      window.removeEventListener('scroll', onWritingScroll, true);
       editor.off('selectionUpdate', scheduleSelection);
       editor.off('transaction', scheduleSelection);
     };

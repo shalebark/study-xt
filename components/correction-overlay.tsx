@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 import { X } from 'lucide-react';
@@ -24,7 +24,24 @@ export interface CorrectionOverlayProps {
 const LABEL_SIZE = 15;
 const LABEL_LINE = 19;
 const LABEL_PADDING = 6;
-const rectFromDOM = (rect: DOMRect | DOMRectReadOnly): AnnotationRect => annotationRect(rect.left, rect.top, rect.width, rect.height);
+interface Origin { left: number; top: number }
+const rectFromDOM = (rect: DOMRect | DOMRectReadOnly, origin: Origin = { left: 0, top: 0 }): AnnotationRect => annotationRect(rect.left - origin.left, rect.top - origin.top, rect.width, rect.height);
+function localOrigin(host: HTMLElement): Origin {
+  const rect = host.getBoundingClientRect();
+  return { left: rect.left + host.clientLeft - host.scrollLeft, top: rect.top + host.clientTop - host.scrollTop };
+}
+
+function documentGeometry(host: HTMLElement, writingDOM: HTMLElement): { origin: Origin; bounds: AnnotationRect; writing: AnnotationRect } {
+  const origin = localOrigin(host), writing = rectFromDOM(writingDOM.getBoundingClientRect(), origin);
+  const scrollport = writingDOM.closest<HTMLElement>('.writing-scroll') ?? document.documentElement;
+  const clipping = scrollport.getBoundingClientRect();
+  const left = clipping.left + scrollport.clientLeft - origin.left - scrollport.scrollLeft + 9;
+  const top = writing.top - LABEL_LINE - 8;
+  const bottom = Math.max(writing.bottom, writing.top + writingDOM.scrollHeight) + LABEL_LINE * 4;
+  // Horizontal page margins remain available, while vertical bounds encompass
+  // the complete writing. A viewport edge never relocates a scrolling label.
+  return { origin, writing, bounds: annotationRect(left, top, Math.max(10, scrollport.clientWidth - 18), bottom - top) };
+}
 
 function rangeFor(editor: Editor, from: number, to: number): Range | null {
   try {
@@ -45,23 +62,22 @@ function viewportBounds(): AnnotationRect {
   return annotationRect(left + 9, top + 9, Math.max(10, (viewport?.width ?? window.innerWidth) - 18), Math.max(10, (viewport?.height ?? window.innerHeight) - 18));
 }
 
-function occupiedInk(root: HTMLElement, bounds: AnnotationRect): AnnotationRect[] {
+function occupiedInk(root: HTMLElement, origin: Origin): AnnotationRect[] {
   const occupied: AnnotationRect[] = [];
   const range = document.createRange();
   const visit = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
       if (!node.nodeValue?.trim()) return;
       range.selectNodeContents(node);
-      for (const rect of Array.from(range.getClientRects())) if (rect.width > 0 && rect.height > 0 && rect.bottom >= bounds.top - 70 && rect.top <= bounds.bottom + 70) occupied.push(rectFromDOM(rect));
+      for (const rect of Array.from(range.getClientRects())) if (rect.width > 0 && rect.height > 0) occupied.push(rectFromDOM(rect, origin));
       return;
     }
     if (!(node instanceof HTMLElement)) return;
     if (node.hidden || node.getAttribute('aria-hidden') === 'true') return;
-    if (node.matches('.review-selection-check')) { const rect = node.getBoundingClientRect(); if (rect.width && rect.height) occupied.push({ ...rectFromDOM(rect), kind: 'decoration' }); return; }
+    if (node.matches('.review-selection-check')) { const rect = node.getBoundingClientRect(); if (rect.width && rect.height) occupied.push({ ...rectFromDOM(rect, origin), kind: 'decoration' }); return; }
     if (node.matches('p,h1,h2,h3,li,pre,blockquote,img,hr')) {
       const rect = node.getBoundingClientRect();
-      if (rect.bottom < bounds.top - 70 || rect.top > bounds.bottom + 70) return;
-      if (node.matches('img,hr')) { if (rect.width && rect.height) occupied.push(rectFromDOM(rect)); return; }
+      if (node.matches('img,hr')) { if (rect.width && rect.height) occupied.push(rectFromDOM(rect, origin)); return; }
     }
     for (const child of Array.from(node.childNodes)) visit(child);
   };
@@ -98,8 +114,12 @@ function placementSignature(placements: AnnotationPlacement[]): string {
 
 export default function CorrectionOverlay({ editor, corrections }: CorrectionOverlayProps) {
   const [host, setHost] = useState<HTMLElement | null>(null);
+  const hostRef = useRef<HTMLElement | null>(null);
+  const [popoverHost, setPopoverHost] = useState<HTMLElement | null>(null);
   const [placements, setPlacements] = useState<AnnotationPlacement[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const activeIdRef = useRef<string | null>(null);
+  const [popoverAnchor, setPopoverAnchor] = useState<AnnotationRect | null>(null);
   const correctionsRef = useRef(corrections);
   correctionsRef.current = corrections;
   const frame = useRef(0);
@@ -108,19 +128,39 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
   const labelButtons = useRef(new Map<string, HTMLButtonElement>());
   const explanation = useRef<HTMLDivElement>(null);
   const measureContext = useRef<CanvasRenderingContext2D | null>(null);
+  const closeExplanation = useCallback(() => {
+    if (activeIdRef.current === null) return;
+    activeIdRef.current = null;
+    setActiveId(null);
+  }, []);
+  const showExplanation = useCallback((id: string, toggle = false) => {
+    if (toggle && activeIdRef.current === id) { closeExplanation(); return; }
+    const button = labelButtons.current.get(id);
+    const anchor = anchors.current.get(id), localHost = hostRef.current;
+    if (button) setPopoverAnchor(rectFromDOM(button.getBoundingClientRect()));
+    else if (anchor && localHost) {
+      const origin = localOrigin(localHost);
+      setPopoverAnchor(annotationRect(anchor.left + origin.left, anchor.top + origin.top, anchor.width, anchor.height));
+    } else return;
+    activeIdRef.current = id;
+    setActiveId(id);
+  }, [closeExplanation]);
 
   useEffect(() => {
-    if (!editor || editor.isDestroyed) { setHost(null); setPlacements([]); return; }
+    if (!editor || editor.isDestroyed) { hostRef.current = null; setHost(null); setPopoverHost(null); setPlacements([]); return; }
     const dom = editor.view.dom;
-    setHost(dom.closest<HTMLElement>('.notebook-app') ?? document.body);
+    const localHost = dom.closest<HTMLElement>('.editor-surface') ?? dom.parentElement;
+    if (!localHost) return;
+    hostRef.current = localHost;
+    setHost(localHost);
+    setPopoverHost(dom.closest<HTMLElement>('.notebook-app') ?? document.body);
     let disposed = false;
     const measure = () => {
       frame.current = 0;
       if (disposed || editor.isDestroyed) return;
       const current = correctionsRef.current;
       if (!current.length) { anchors.current.clear(); setPlacements(previous => previous.length ? [] : previous); return; }
-      const bounds = viewportBounds();
-      const writing = rectFromDOM(dom.getBoundingClientRect());
+      const { origin, bounds, writing } = documentGeometry(localHost, dom);
       const context = measureContext.current ?? document.createElement('canvas').getContext('2d');
       measureContext.current = context;
       if (!context) return;
@@ -130,12 +170,11 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
       const nextAnchors = new Map<string, AnnotationRect>();
       for (const correction of current) {
         const range = rangeFor(editor, correction.from, correction.to);
-        let fragments = range ? Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0).map(rectFromDOM) : [];
+        let fragments = range ? Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0).map(rect => rectFromDOM(rect, origin)) : [];
         if (!fragments.length) {
-          try { const point = editor.view.coordsAtPos(Math.min(correction.from, editor.state.doc.content.size)); fragments = [annotationRect(point.left, point.top, 2, point.bottom - point.top)]; } catch { continue; }
+          try { const point = editor.view.coordsAtPos(Math.min(correction.from, editor.state.doc.content.size)); fragments = [annotationRect(point.left - origin.left, point.top - origin.top, 2, point.bottom - point.top)]; } catch { continue; }
         }
         fragments.sort((a, b) => a.top - b.top || a.left - b.left);
-        if (fragments.at(-1)!.bottom < bounds.top || fragments[0].top > bounds.bottom) continue;
         nextAnchors.set(correction.id, fragments.at(-1)!);
         const node = range?.startContainer;
         const element = node instanceof HTMLElement ? node : node?.parentElement ?? dom;
@@ -145,25 +184,21 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
         measured.push({ id: correction.id, fragments, fontSize, naturalWidth, lineHeight: LABEL_LINE, heightAtWidth: width => wrappedLineCount(text, width - LABEL_PADDING, context) * LABEL_LINE });
       }
       anchors.current = nextAnchors;
-      const next = layoutCorrectionAnnotations(measured, occupiedInk(dom, bounds), bounds, writing);
+      const next = layoutCorrectionAnnotations(measured, occupiedInk(dom, origin), bounds, writing);
       setPlacements(previous => placementSignature(previous) === placementSignature(next) ? previous : next);
     };
     const schedule = () => { if (!disposed && !frame.current) frame.current = requestAnimationFrame(measure); };
     scheduleRef.current = schedule;
-    const transaction = ({ transaction }: { transaction: { docChanged: boolean } }) => { if (transaction.docChanged) schedule(); };
-    const scroll = (event: Event) => { const target = event.target; if (!(target instanceof Element) || target.contains(dom)) schedule(); };
+    const transaction = ({ transaction }: { transaction: { docChanged: boolean } }) => { if (transaction.docChanged) { closeExplanation(); schedule(); } };
     const openFromWriting = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-correction-id]') : null;
-      if (target && correctionsRef.current.some(item => item.id === target.dataset.correctionId)) setActiveId(target.dataset.correctionId!);
+      if (target && correctionsRef.current.some(item => item.id === target.dataset.correctionId)) showExplanation(target.dataset.correctionId!);
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(dom);
     editor.on('transaction', transaction);
     dom.addEventListener('click', openFromWriting);
-    document.addEventListener('scroll', scroll, true);
     window.addEventListener('resize', schedule);
-    window.visualViewport?.addEventListener('resize', schedule);
-    window.visualViewport?.addEventListener('scroll', schedule);
     document.fonts?.addEventListener('loadingdone', schedule);
     void document.fonts?.ready.then(schedule);
     schedule();
@@ -174,44 +209,56 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
       resize.disconnect();
       editor.off('transaction', transaction);
       dom.removeEventListener('click', openFromWriting);
-      document.removeEventListener('scroll', scroll, true);
       window.removeEventListener('resize', schedule);
-      window.visualViewport?.removeEventListener('resize', schedule);
-      window.visualViewport?.removeEventListener('scroll', schedule);
       document.fonts?.removeEventListener('loadingdone', schedule);
     };
-  }, [editor]);
+  }, [editor, closeExplanation, showExplanation]);
 
-  useEffect(() => { scheduleRef.current(); if (activeId && !corrections.some(item => item.id === activeId)) setActiveId(null); }, [corrections, activeId]);
+  useEffect(() => { scheduleRef.current(); }, [corrections]);
+  useEffect(() => { if (activeId && !corrections.some(item => item.id === activeId)) closeExplanation(); }, [corrections, activeId, closeExplanation]);
   useEffect(() => {
     if (!activeId) return;
-    const outside = (event: PointerEvent) => { if (event.target instanceof Element && !event.target.closest('[data-correction-overlay]') && !event.target.closest('[data-correction-id]')) setActiveId(null); };
-    const keyboard = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) { event.preventDefault(); event.stopPropagation(); setActiveId(null); labelButtons.current.get(activeId)?.focus(); } };
+    const outside = (event: PointerEvent) => { if (event.target instanceof Element && !event.target.closest('[data-correction-overlay]') && !event.target.closest('[data-correction-id]')) closeExplanation(); };
+    const keyboard = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) { event.preventDefault(); event.stopPropagation(); closeExplanation(); labelButtons.current.get(activeId)?.focus(); } };
+    const scroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Element && !target.contains(editor?.view.dom ?? null)) return;
+      closeExplanation();
+    };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', keyboard, true);
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keyboard, true); };
-  }, [activeId]);
+    document.addEventListener('scroll', scroll, true);
+    window.addEventListener('resize', closeExplanation);
+    window.visualViewport?.addEventListener('scroll', closeExplanation);
+    window.visualViewport?.addEventListener('resize', closeExplanation);
+    return () => {
+      document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keyboard, true);
+      document.removeEventListener('scroll', scroll, true); window.removeEventListener('resize', closeExplanation);
+      window.visualViewport?.removeEventListener('scroll', closeExplanation); window.visualViewport?.removeEventListener('resize', closeExplanation);
+    };
+  }, [activeId, editor, closeExplanation]);
 
   if (!host) return null;
   const active = corrections.find(item => item.id === activeId);
-  const activeAnchor = placements.find(item => item.id === activeId)?.rect ?? (activeId ? anchors.current.get(activeId) : undefined);
+  const activeAnchor = popoverAnchor;
   const bounds = viewportBounds();
   const popoverWidth = Math.min(290, bounds.width);
   const popoverLeft = activeAnchor ? Math.max(bounds.left, Math.min(activeAnchor.left, bounds.right - popoverWidth)) : 0;
   const popoverTop = activeAnchor ? Math.max(bounds.top, Math.min(activeAnchor.bottom + 8, bounds.bottom - 150)) : 0;
-  return createPortal(<div className="correction-overlay" data-correction-overlay="true">
+  return <>{createPortal(<div className="correction-overlay" data-correction-overlay="true">
     <svg className="correction-leaders" aria-hidden="true">{placements.filter(item => item.leader.length).map(item => <polyline key={item.id} points={item.leader.map(point => `${point.x},${point.y}`).join(' ')} />)}</svg>
     {placements.map(item => {
       const correction = corrections.find(candidate => candidate.id === item.id);
       if (!correction) return null;
       const text = correction.replacement || 'delete';
-      return <button key={item.id} ref={button => { if (button) labelButtons.current.set(item.id, button); else labelButtons.current.delete(item.id); }} type="button" className={`correction-handwriting ${item.placement === 'above' ? 'is-above' : 'is-beside'} ${item.compact ? 'is-compact' : ''}`} style={{ left: item.rect.left, top: item.rect.top, width: item.rect.width, height: item.rect.height }} aria-expanded={activeId === item.id} aria-controls={activeId === item.id ? 'correction-explanation' : undefined} aria-label={`Teacher correction: ${text}. ${correction.explanation}`} title={correction.explanation} onMouseDown={event => event.preventDefault()} onClick={() => setActiveId(current => current === item.id ? null : item.id)}>{item.compact ? '…' : text}</button>;
+      return <button key={item.id} ref={button => { if (button) labelButtons.current.set(item.id, button); else labelButtons.current.delete(item.id); }} type="button" className={`correction-handwriting ${item.placement === 'above' ? 'is-above' : 'is-beside'} ${item.compact ? 'is-compact' : ''}`} style={{ left: item.rect.left, top: item.rect.top, width: item.rect.width, height: item.rect.height }} aria-expanded={activeId === item.id} aria-controls={activeId === item.id ? 'correction-explanation' : undefined} aria-label={`Teacher correction: ${text}. ${correction.explanation}`} title={correction.explanation} onMouseDown={event => event.preventDefault()} onClick={() => showExplanation(item.id, true)}>{item.compact ? '…' : text}</button>;
     })}
-    {active && activeAnchor && <div ref={explanation} className="correction-explanation" id="correction-explanation" role="dialog" aria-label="Teacher explanation" style={{ left: popoverLeft, top: popoverTop, width: popoverWidth, maxHeight: bounds.bottom - popoverTop }}>
-      <button className="correction-explanation-close" type="button" aria-label="Close teacher explanation" onClick={() => { setActiveId(null); labelButtons.current.get(active.id)?.focus(); }}><X size={14} /></button>
+  </div>, host)}
+    {active && activeAnchor && popoverHost && createPortal(<div className="correction-popover-layer" data-correction-overlay="true"><div ref={explanation} className="correction-explanation" id="correction-explanation" role="dialog" aria-label="Teacher explanation" style={{ left: popoverLeft, top: popoverTop, width: popoverWidth, maxHeight: bounds.bottom - popoverTop }}>
+      <button className="correction-explanation-close" type="button" aria-label="Close teacher explanation" onClick={() => { closeExplanation(); labelButtons.current.get(active.id)?.focus(); }}><X size={14} /></button>
       {active.category && <span className="correction-category">{active.category}</span>}
       <p className="correction-explanation-replacement">{active.replacement || 'Delete this text'}</p>
       <p>{active.explanation}</p>
-    </div>}
-  </div>, host);
+    </div></div>, popoverHost)}
+  </>;
 }
