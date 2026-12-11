@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NotebookEngine, NotebookHttpError, type LocalPage, type NotebookPersistence, type NotebookTransport, type ReviewJob } from '../lib/store.ts';
-import { documentText, hashDocument, newPage, textDocument, type Page, type Source } from '../lib/model.ts';
+import { documentText, hashDocument, newPage, textDocument, type Page, type Source, type DocNode } from '../lib/model.ts';
+import { annotationMetadata } from '../lib/annotations.ts';
 
 const clone = <T,>(value: T): T => structuredClone(value);
 class MemoryStorage implements NotebookPersistence {
@@ -358,4 +359,20 @@ test('marking validates selected quote against the latest flushed writing',async
   await assert.rejects(engine.mark(page.id,{start:3,end:4,quote:'\ud83d'}),/complete characters/);
   assert.equal(storage.reviews.size,0);
   assert.equal(engine.getSnapshot().pendingReviewTargets.length,0);
+});
+
+test('conflict copies and moved review snapshots cannot retain opaque references to another page',async()=>{
+  const page=existingPage('A cat.');const {engine,server,setOnline}=setup([page]);await engine.initialize();setOnline(false);
+  const content:DocNode={type:'doc',attrs:{annotations:{version:1,initializedReviewIds:['older_pending:marked']}},content:[{type:'paragraph',content:[{type:'text',text:'Local ',marks:[{type:'bold'}]},{type:'text',text:'cat',marks:[{type:'reviewAnchor',attrs:{reviewId:'older_pending'}}]}]}]};
+  await engine.update(page.id,{content});await engine.mark(page.id,{start:6,end:9,quote:'cat'});
+  server.pages.set(page.id,{...page,revision:2,content:textDocument('Remote writing.')});
+  setOnline(true);await engine.sync();
+  const conflict=engine.getSnapshot().pages.find(p=>p.id!==page.id)!;
+  assert.equal(documentText(conflict.content),'Local cat');
+  assert.equal(annotationMetadata(conflict.content),null);
+  assert.deepEqual(conflict.content.content![0].content![0].marks,[{type:'bold'}]);
+  assert.equal(conflict.content.content![0].content![1].marks,undefined);
+  assert.equal(annotationMetadata(conflict.reviews[0].snapshot),null);
+  assert.deepEqual(conflict.reviews[0].target,{start:6,end:9,quote:'cat'});
+  assert.equal(documentText(server.pages.get(page.id)!.content),'Remote writing.');
 });

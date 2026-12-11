@@ -9,11 +9,12 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import Image from '@tiptap/extension-image';
-import { Heading1, Heading2, List, ListOrdered, Quote, Pilcrow, Pencil, Eye } from 'lucide-react';
-import { documentText, type Correction, type DocNode, type Page, type Review, type ReviewTarget } from '../lib/model.ts';
-import { combinedCompletedReview } from '../lib/clipboard.ts';
-import { Highlight, TextStyle, editorDocumentText, headingPrefix, positionAtDocumentOffset, resolveReviewTarget } from '../lib/editor-formatting.ts';
+import { Heading1, Heading2, List, ListOrdered, Quote, Pilcrow } from 'lucide-react';
+import { documentText, type DocNode, type Page, type ReviewTarget } from '../lib/model.ts';
+import { Highlight, TextStyle, headingPrefix } from '../lib/editor-formatting.ts';
+import { AnnotationDocument, AnnotationEditing, CorrectionAnchor, CorrectionPoint, ReviewAnchor, editorBindings, seedAnnotationTransaction, type EditorBinding } from '../lib/annotation-editor.ts';
 import EditorMenus from './editor-menus';
+import CorrectionOverlay from './correction-overlay';
 
 export { copyPage } from '../lib/clipboard.ts';
 
@@ -26,21 +27,20 @@ export interface PageEditorProps {
   pendingReviewTargets?: { pageId: string; reviewId: string; target: ReviewTarget; snapshot: DocNode }[];
 }
 
-const correctionKey = new PluginKey<DecorationSet>('notebook-corrections');
 type MarkedTarget = { reviewId: string; target: ReviewTarget; snapshotText: string; reviewed: boolean };
 type ReviewMarkerState = { targets: MarkedTarget[]; decorations: DecorationSet };
 const reviewMarkerKey = new PluginKey<ReviewMarkerState>('notebook-review-targets');
 
 function reviewCheckDecorations(doc: ProseMirrorNode, targets: MarkedTarget[]): DecorationSet {
-  const text = editorDocumentText(doc);
   const positions = new Map<number, MarkedTarget>();
-  for (const target of targets) {
-    const resolved = resolveReviewTarget(text, target.snapshotText, target.target);
-    if (resolved) positions.set(positionAtDocumentOffset(doc, resolved.end, true), target);
+  for (const binding of editorBindings(doc)) {
+    if (binding.type !== 'reviewAnchor') continue;
+    const target = targets.find(target => target.reviewId === binding.reviewId);
+    if (target) positions.set(binding.to, target);
   }
   return DecorationSet.create(doc, [...positions].map(([position, target]) => Decoration.widget(position, () => {
     const check = document.createElement('span');
-    check.className = 'review-selection-check';
+    check.className = `review-selection-check${target.reviewed ? ' is-reviewed' : ''}`;
     check.textContent = '✓';
     check.contentEditable = 'false';
     check.title = target.reviewed ? 'Reviewed passage' : 'Marked for review';
@@ -69,71 +69,6 @@ const ReviewChecks = Extension.create({
   },
 });
 
-function correctionDecorations(doc: ProseMirrorNode, corrections: Correction[]): DecorationSet {
-  const blocks: { start: number; end: number; from: number; to: number; ink: boolean }[] = [];
-  let textOffset = 0;
-  doc.descendants((node, position) => {
-    const ink = node.type.name === 'image';
-    if (!node.isTextblock && !ink) return true;
-    if (blocks.length) textOffset += 2;
-    const length = ink ? '[Ink]'.length : node.textBetween(0, node.content.size, '', '\n').length;
-    blocks.push({ start: textOffset, end: textOffset + length, from: ink ? position : position + 1, to: ink ? position + node.nodeSize : position + 1 + node.content.size, ink });
-    textOffset += length;
-    return false;
-  });
-  const positionAt = (offset: number, end = false) => {
-    const exact = blocks.find(block => offset >= block.start && offset <= block.end);
-    if (exact) return exact.ink ? (end ? exact.to : exact.from) : exact.from + Math.min(offset - exact.start, exact.to - exact.from);
-    const next = blocks.find(block => block.start > offset);
-    return next?.from ?? Math.max(0, doc.content.size - 1);
-  };
-  const decorations: Decoration[] = [];
-  [...corrections].sort((a, b) => a.start - b.start || a.end - b.end).forEach((correction, index) => {
-    const from = positionAt(correction.start);
-    const to = positionAt(correction.end, true);
-    if (to > from) decorations.push(Decoration.inline(from, to, {
-      class: 'correction-original', 'data-correction-id': correction.id, title: correction.explanation,
-    }));
-    decorations.push(Decoration.widget(to, () => {
-      const span = document.createElement('span');
-      span.className = 'correction-replacement';
-      span.contentEditable = 'false';
-      if (correction.replacement) {
-        const replacement = document.createElement('span');
-        replacement.textContent = correction.replacement;
-        span.appendChild(replacement);
-      }
-      const reference = document.createElement('a');
-      reference.className = 'correction-reference';
-      reference.href = `#review-note-${encodeURIComponent(correction.id)}`;
-      reference.textContent = `[${index + 1}]`;
-      reference.title = correction.explanation;
-      reference.setAttribute('aria-label', `Correction ${index + 1}: ${correction.explanation}`);
-      span.appendChild(reference);
-      return span;
-    }, { side: 1, key: correction.id }));
-  });
-  return DecorationSet.create(doc, decorations);
-}
-
-const CorrectionLayer = Extension.create({
-  name: 'notebookCorrections',
-  addProseMirrorPlugins() {
-    return [new Plugin({
-      key: correctionKey,
-      state: {
-        init: () => DecorationSet.empty,
-        apply(transaction, previous) {
-          const corrections = transaction.getMeta(correctionKey) as Correction[] | undefined;
-          if (corrections !== undefined) return correctionDecorations(transaction.doc, corrections);
-          return transaction.docChanged ? previous.map(transaction.mapping, transaction.doc) : previous;
-        },
-      },
-      props: { decorations(state) { return correctionKey.getState(state); } },
-    })];
-  },
-});
-
 const InkImage = Image.extend({
   addAttributes() {
     return {
@@ -147,18 +82,13 @@ const InkImage = Image.extend({
 type SlashMenu = { from: number; to: number; query: string; left: number; top: number };
 
 function EditorSession({ page, readOnly, onChange, showCorrections, pendingReviewTargets = [] }: PageEditorProps) {
-  const review = useMemo(() => combinedCompletedReview(page), [page.reviews]);
   const markedTargets = useMemo(() => {
     const targets = new Map<string, MarkedTarget>();
     for (const item of page.reviews) if (item.target) targets.set(item.id, { reviewId: item.id, target: item.target, snapshotText: item.snapshotText, reviewed: item.status === 'reviewed' });
     for (const item of pendingReviewTargets) targets.set(item.reviewId, { reviewId: item.reviewId, target: item.target, snapshotText: documentText(item.snapshot), reviewed: false });
     return [...targets.values()];
   }, [page.reviews, pendingReviewTargets]);
-  const changedSinceReview = !!review && JSON.stringify(page.content) !== JSON.stringify(review.snapshot);
-  const [requestedSnapshot, setRequestedSnapshot] = useState(false);
-  const [writingMode, setWritingMode] = useState(false);
-  const displayReview = !!(showCorrections && review && !writingMode && (!changedSinceReview || requestedSnapshot));
-  const editable = !readOnly && !displayReview;
+  const editable = !readOnly;
   const callbackRef = useRef(onChange);
   callbackRef.current = onChange;
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -170,7 +100,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
   editableRef.current = editable;
   const [slash, setSlash] = useState<SlashMenu | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
-  const [reviewEditor, setReviewEditor] = useState<Editor | null>(null);
+  const [bindings, setBindings] = useState<EditorBinding[]>([]);
   const [announcement, setAnnouncement] = useState('');
 
   const flush = useCallback(() => {
@@ -193,7 +123,11 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
       StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['https', 'http', 'mailto'] } }),
       Placeholder.configure({ placeholder: readOnly ? '' : 'Write here…' }),
       InkImage,
-      CorrectionLayer,
+      AnnotationDocument,
+      CorrectionAnchor,
+      CorrectionPoint,
+      ReviewAnchor,
+      AnnotationEditing,
       ReviewChecks,
       TextStyle,
       Highlight,
@@ -238,10 +172,16 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
   }, [editor, markedTargets]);
 
   useEffect(() => {
-    setRequestedSnapshot(false);
-    // A newly returned review must not interrupt an active writing session.
-    setWritingMode(editorRef.current?.isFocused ?? false);
-  }, [review?.id, showCorrections]);
+    if (!editor) return;
+    const update = (event?: { transaction: { docChanged: boolean } }) => {
+      if (event && !event.transaction.docChanged) return;
+      const next = editorBindings(editor.state.doc);
+      setBindings(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+    };
+    update();
+    editor.on('transaction', update);
+    return () => { editor.off('transaction', update); };
+  }, [editor]);
 
   useEffect(() => {
     if (!editor) return;
@@ -253,11 +193,17 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     // An unrelated parent render can arrive before our deferred save. The
     // just-flushed editor is then newer than the captured page prop.
     if (!hadPendingWriting || readOnly) {
-      if (JSON.stringify(editor.getJSON()) !== desired) editor.chain().setMeta('addToHistory', false).setContent(page.content, { emitUpdate: false }).run();
+      if (JSON.stringify(editor.getJSON()) !== desired) editor.chain().setMeta('annotation:seed', true).setMeta('addToHistory', false).setContent(page.content, { emitUpdate: false }).run();
       lastEmittedDocument.current = JSON.stringify(editor.getJSON());
     }
     if (!editable) setSlash(null);
   }, [editor, editable, page.content, readOnly, flush]);
+
+  useEffect(() => {
+    if (!editor || readOnly) return;
+    const tr = seedAnnotationTransaction(editor, page.reviews, pendingReviewTargets);
+    if (tr) editor.view.dispatch(tr);
+  }, [editor, page.reviews, pendingReviewTargets, readOnly]);
 
   useEffect(() => {
     const onPageHide = () => flush();
@@ -365,54 +311,22 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     return () => editor.view.dom.removeEventListener('keydown', keydown, true);
   }, [editor, slash, slashIndex, filteredCommands.length, runSlash]);
 
-  return <div className={`page-editor${displayReview ? ' is-reviewed' : ''}${readOnly ? ' is-readonly' : ''}`} ref={rootRef}>
-    {showCorrections && review && <div className="review-version-banner" role="status">
-      {displayReview ? <><Eye size={14} /><span>Reviewed copy</span>{!readOnly && <button type="button" onClick={() => { setRequestedSnapshot(false); setWritingMode(true); }}>Edit original</button>}</> : <><Pencil size={14} /><span>{changedSinceReview ? 'Original · edited since review' : 'Original'}</span><button type="button" onClick={() => { flush(); setWritingMode(false); setRequestedSnapshot(true); }}>View corrections</button></>}
-    </div>}
-    <div className={`editor-review-layout${displayReview ? ' has-margin' : ''}`}>
-      <div className="editor-surface">
-        <div hidden={displayReview}><EditorContent editor={editor} /></div>
-        {displayReview && <ReviewedDocument key={review!.id} review={review!} targets={markedTargets} onReady={setReviewEditor} />}
-      </div>
-      {displayReview && <ReviewMargin review={review!} />}
-    </div>
-    <EditorMenus editor={displayReview ? reviewEditor : editor} page={page} review={displayReview ? review : undefined} flush={flush} allowEditing={editable} />
+  const corrections = bindings.flatMap(binding => {
+    if (binding.type === 'reviewAnchor') return [];
+    const review = page.reviews.find(review => review.id === binding.reviewId && review.status === 'reviewed');
+    const correction = review?.corrections.find(correction => correction.id === binding.correctionId);
+    return correction ? [{ ...correction, id: `${binding.reviewId}_${correction.id}`, from: binding.from, to: binding.type === 'correctionPoint' ? binding.from : binding.to }] : [];
+  });
+
+  return <div className={`page-editor${readOnly ? ' is-readonly' : ''}`} ref={rootRef}>
+    <div className="editor-surface"><EditorContent editor={editor} /></div>
+    {showCorrections && <CorrectionOverlay editor={editor} corrections={corrections} />}
+    <EditorMenus editor={editor} page={page} flush={flush} allowEditing={editable} />
     {slash && editable && filteredCommands.length > 0 && <div className="slash-menu" id={`slash-menu-${page.id}`} role="listbox" aria-label="Insert text" style={{ left: slash.left, top: slash.top }}>
       {filteredCommands.map((command, index) => <button type="button" role="option" id={`slash-command-${page.id}-${index}`} aria-selected={index === slashIndex} key={command.name} onMouseDown={event => event.preventDefault()} onClick={() => runSlash(index)}><command.icon size={18} /><span>{command.name}<small>{command.hint}</small></span></button>)}
     </div>}
     <span className="sr-only" aria-live="polite">{announcement}</span>
   </div>;
-}
-
-/** The writer stays mounted behind this view, preserving its undo history. */
-function ReviewedDocument({ review, targets, onReady }: { review: Review; targets: MarkedTarget[]; onReady: (editor: Editor | null) => void }) {
-  const editor = useEditor({
-    extensions: [StarterKit.configure({ link: { openOnClick: false } }), InkImage, CorrectionLayer, ReviewChecks, TextStyle, Highlight],
-    content: review.snapshot,
-    editable: false,
-    immediatelyRender: false,
-    shouldRerenderOnTransaction: false,
-    editorProps: { attributes: { class: 'notebook-writing reviewed-writing', role: 'document', 'aria-label': 'Reviewed version with teacher corrections', spellcheck: 'false' } },
-  });
-  useEffect(() => {
-    if (editor) editor.view.dispatch(editor.state.tr.setMeta(correctionKey, review.corrections));
-  }, [editor, review]);
-  useEffect(() => { if (editor) editor.view.dispatch(editor.state.tr.setMeta(reviewMarkerKey, targets)); }, [editor, targets]);
-  useEffect(() => { onReady(editor); return () => onReady(null); }, [editor, onReady]);
-  return <EditorContent editor={editor} />;
-}
-
-function ReviewMargin({ review }: { review: Review }) {
-  const corrections = [...review.corrections].sort((a, b) => a.start - b.start || a.end - b.end);
-  return <aside className="review-margin" aria-label="Teacher’s corrections">
-    <p className="review-margin-label">Corrections</p>
-    {review.summary && <p className="review-summary">{review.summary}</p>}
-    {corrections.map((correction, index) => <div className="review-note" id={`review-note-${correction.id}`} tabIndex={-1} key={correction.id}>
-      <span className="review-note-number">{index + 1}</span>
-      <div>{correction.category && <small>{correction.category}</small>}<p>{correction.explanation}</p></div>
-    </div>)}
-    {!corrections.length && !review.summary && <p>No corrections on this review.</p>}
-  </aside>;
 }
 
 export const PageEditor = memo(function PageEditor(props: PageEditorProps) {

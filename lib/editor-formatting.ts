@@ -17,6 +17,12 @@ export const COLOR_PALETTE = [
 ] as const;
 export const isTextColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 export const isFontSize = (value: unknown): value is typeof FONT_SIZES[number] => typeof value === 'string' && (FONT_SIZES as readonly string[]).includes(value);
+export const FONT_FAMILIES = [
+  { value: 'handwriting', name: 'Handwriting', css: 'var(--font-writing)' },
+  { value: 'serif', name: 'Serif', css: 'Georgia,"Yu Mincho",serif' },
+  { value: 'sans', name: 'Sans', css: 'Arial,"Yu Gothic",sans-serif' },
+] as const;
+export const isFontFamily = (value: unknown): value is typeof FONT_FAMILIES[number]['value'] => FONT_FAMILIES.some(family => family.value === value);
 
 function parsedColor(value: string): string | null {
   if (isTextColor(value)) return value.toLowerCase();
@@ -31,9 +37,19 @@ export const TextStyle = Mark.create({
     return {
       color: { default: null, parseHTML: element => parsedColor(element.style.color), renderHTML: attributes => isTextColor(attributes.color) ? { style: `color:${attributes.color}` } : {} },
       fontSize: { default: null, parseHTML: element => isFontSize(element.style.fontSize) ? element.style.fontSize : null, renderHTML: attributes => isFontSize(attributes.fontSize) ? { style: `font-size:${attributes.fontSize}` } : {} },
+      fontFamily: { default: null, parseHTML: element => {
+        const value = element.style.fontFamily.toLowerCase();
+        if (/caveat|zen kurenaido|--font-writing/.test(value)) return 'handwriting';
+        if (/georgia|yu mincho/.test(value)) return 'serif';
+        if (/arial|yu gothic/.test(value)) return 'sans';
+        return null;
+      }, renderHTML: attributes => {
+        const family = FONT_FAMILIES.find(family => family.value === attributes.fontFamily);
+        return family ? { style: `font-family:${family.css}` } : {};
+      } },
     };
   },
-  parseHTML() { return [{ tag: 'span[style]', getAttrs: element => parsedColor(element.style.color) || isFontSize(element.style.fontSize) ? null : false }]; },
+  parseHTML() { return [{ tag: 'span[style]', getAttrs: element => parsedColor(element.style.color) || isFontSize(element.style.fontSize) || /caveat|zen kurenaido|--font-writing|georgia|yu mincho|arial|yu gothic/i.test(element.style.fontFamily) ? null : false }]; },
   renderHTML({ HTMLAttributes }) { return ['span', mergeAttributes(HTMLAttributes), 0]; },
 });
 
@@ -57,10 +73,19 @@ export function editorDocumentText(doc: ProseMirrorNode): string {
   const blocks: string[] = [];
   doc.descendants(node => {
     if (node.type.name === 'image') { blocks.push('[Ink]'); return false; }
-    if (node.isTextblock) { blocks.push(node.textBetween(0, node.content.size, '', '\n')); return false; }
+    if (node.isTextblock) { blocks.push(inlineEditorText(node)); return false; }
     return true;
   });
   return blocks.join('\n\n');
+}
+
+function inlineEditorText(node: ProseMirrorNode): string {
+  if (node.isText) return node.text ?? '';
+  if (node.type.name === 'hardBreak') return '\n';
+  if (node.type.name === 'correctionPoint') return '';
+  let value = '';
+  node.forEach(child => { value += inlineEditorText(child); });
+  return value;
 }
 
 /** Keep a mark only when its location is provable, never pick a duplicate. */
@@ -92,7 +117,7 @@ export function documentTextBlocks(doc: ProseMirrorNode): TextBlock[] {
     const ink = node.type.name === 'image';
     if (!node.isTextblock && !ink) return true;
     if (blocks.length) offset += 2;
-    const length = ink ? 5 : node.textBetween(0, node.content.size, '', '\n').length;
+    const length = ink ? 5 : inlineEditorText(node).length;
     blocks.push({ start: offset, end: offset + length, from: ink ? position : position + 1, to: ink ? position + node.nodeSize : position + 1 + node.content.size, ink });
     offset += length;
     return false;
@@ -106,7 +131,17 @@ export function documentOffsetAt(doc: ProseMirrorNode, position: number): number
   let previous: TextBlock | undefined;
   for (const block of blocks) {
     if (position < block.from) return previous ? Math.min(block.start, previous.end + Math.max(0, position - previous.to)) : 0;
-    if (position <= block.to) return block.ink ? (position > block.from ? block.end : block.start) : block.start + Math.min(position - block.from, block.end - block.start);
+    if (position <= block.to) {
+      if (block.ink) return position > block.from ? block.end : block.start;
+      const node = doc.nodeAt(block.from - 1);
+      let length = 0;
+      node?.forEach((child, offset) => {
+        const covered = Math.max(0, Math.min(child.nodeSize, position - block.from - offset));
+        if (child.isText) length += covered;
+        else if (covered && child.type.name === 'hardBreak') length++;
+      });
+      return block.start + length;
+    }
     previous = block;
   }
   return previous?.end ?? 0;
@@ -119,7 +154,20 @@ export function selectionDocumentRange(doc: ProseMirrorNode, from: number, to: n
 export function positionAtDocumentOffset(doc: ProseMirrorNode, offset: number, end = false): number {
   const blocks = documentTextBlocks(doc);
   const exact = blocks.find(block => offset >= block.start && offset <= block.end);
-  if (exact) return exact.ink ? (end ? exact.to : exact.from) : exact.from + Math.min(offset - exact.start, exact.to - exact.from);
+  if (exact) {
+    if (exact.ink) return end ? exact.to : exact.from;
+    const node = doc.nodeAt(exact.from - 1);
+    const wanted = offset - exact.start;
+    let count = 0, result: number | undefined;
+    node?.forEach((child, relative) => {
+      if (result !== undefined) return;
+      const length = child.isText ? child.nodeSize : child.type.name === 'hardBreak' ? 1 : 0;
+      if (wanted < count + length || (wanted === count && length > 0)) result = exact.from + relative + Math.min(wanted - count, length);
+      else if (wanted === count + length && (!end || child.type.name !== 'correctionPoint')) result = exact.from + relative + child.nodeSize;
+      count += length;
+    });
+    return result ?? exact.to;
+  }
   return blocks.find(block => block.start > offset)?.from ?? Math.max(0, doc.content.size - 1);
 }
 

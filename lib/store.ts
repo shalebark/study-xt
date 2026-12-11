@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { documentText, newPage, validateParent, validateReviewTarget, type DocNode, type Page, type ReviewTarget, type Source } from './model.ts';
+import { stripAnnotationBindings } from './annotations.ts';
 
 export type SaveStatus = 'saved' | 'saving' | 'offline' | 'syncing' | 'error';
 export interface PendingReviewTarget {
@@ -349,7 +350,7 @@ export class NotebookEngine {
     if (!local) return;
     const conflict = newPage('student', local.page.parentId);
     conflict.title = `${local.page.title || 'Untitled'} · local copy`;
-    conflict.content = copy(local.page.content);
+    conflict.content = stripAnnotationBindings(copy(local.page.content));
     conflict.sources = copy(local.page.sources);
     conflict.archived = false;
     if (conflict.parentId && (this.records.get(conflict.parentId)?.page.archived || !this.records.has(conflict.parentId))) conflict.parentId = null;
@@ -362,7 +363,7 @@ export class NotebookEngine {
     await this.persist(this.persistence.putPage(userId, copy(serverRecord)));
     // A review queued on this device belongs with its preserved local copy.
     for (const [jobId, job] of this.reviews) if (job.pageId === id) {
-      const moved = { ...job, pageId: conflict.id };
+      const moved = { ...job, pageId: conflict.id, snapshot: stripAnnotationBindings(job.snapshot) };
       this.reviews.set(jobId, moved);
       await this.persist(this.persistence.putReview(userId, copy(moved)));
     }

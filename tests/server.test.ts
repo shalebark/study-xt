@@ -137,4 +137,45 @@ test('selected text styles accept only bounded font sizes and literal hex colors
   assert.doesNotThrow(()=>validateDocument(styled('highlight',{color:'#ffe8a1'})));
   for (const attrs of [{color:'red'},{color:'url(https://evil.test)'},{color:'#abc'},{fontSize:'100px'},{fontSize:'22px;position:fixed'},{fontSize:'12px'},{style:'background:red'}]) assert.throws(()=>validateDocument(styled('textStyle',attrs)));
   assert.throws(()=>validateDocument(styled('highlight',{color:'#ffe8a1',fontSize:'22px'})));
+  for (const fontFamily of ['handwriting','serif','sans',null]) assert.doesNotThrow(()=>validateDocument(styled('textStyle',{fontFamily})));
+  for (const fontFamily of ['Comic Sans','serif;position:fixed','url(https://evil.test)','']) assert.throws(()=>validateDocument(styled('textStyle',{fontFamily})));
+});
+
+test('persisted correction marks and point atoms require real immutable teacher references; removal and undo round-trip',async()=>{
+  const {request,env}=setup();
+  await request('/api/pages/anchored','PUT',payload('cat'));
+  await request('/api/pages/anchored/reviews','POST',{id:'r_anchor',snapshot:textDocument('cat'),sources:[],target:{start:0,end:3,quote:'cat'}});
+  const submission=(await allPages(env)).find(p=>p.id==='anchored')!.reviews[0];
+  await runTool(env,'review_page',{pageId:'anchored',reviewId:'r_anchor',snapshotHash:submission.snapshotHash,corrections:[{id:'c_word',start:0,end:3,quote:'cat',replacement:'dog',explanation:'Fixture.'},{id:'c_point',start:3,end:3,quote:'',replacement:'!',explanation:'Fixture insertion.'}]},true);
+  const content:DocNode={type:'doc',attrs:{annotations:{version:1,initializedReviewIds:['r_anchor:marked','r_anchor:reviewed']}},content:[{type:'paragraph',content:[{type:'text',text:'cat',marks:[{type:'correctionAnchor',attrs:{reviewId:'r_anchor',correctionId:'c_word'}},{type:'reviewAnchor',attrs:{reviewId:'r_anchor'}}]},{type:'correctionPoint',attrs:{reviewId:'r_anchor',correctionId:'c_point'}}]}]};
+  assert.equal((await request('/api/pages/anchored','PUT',{...payload('cat',1),content})).status,200);
+  const removed:DocNode={...textDocument('cat again'),attrs:content.attrs};
+  assert.equal((await request('/api/pages/anchored','PUT',{...payload('cat again',2),content:removed})).status,200);
+  assert.equal((await request('/api/pages/anchored','PUT',{...payload('cat',3),content})).status,200);
+  assert.equal(documentText((await allPages(env)).find(p=>p.id==='anchored')!.content),'cat');
+  assert.equal((await request('/api/pages/other','PUT',{...payload('cat'),content})).status,400);
+  const forged=structuredClone(content);forged.content![0].content![0].marks![0].attrs!.correctionId='invented';
+  assert.equal((await request('/api/pages/anchored','PUT',{...payload('cat',4),content:forged})).status,400);
+  const stale=structuredClone(content);stale.content![0].content![0].text='cow';
+  assert.equal((await request('/api/pages/anchored','PUT',{...payload('cow',4),content:stale})).status,400);
+});
+
+test('pending student anchors can save before their review job, but cannot claim reviewed outcomes',async()=>{
+  const {request}=setup();
+  const content:DocNode={type:'doc',attrs:{annotations:{version:1,initializedReviewIds:['offline_pending:marked']}},content:[{type:'paragraph',content:[{type:'text',text:'A pending passage.',marks:[{type:'reviewAnchor',attrs:{reviewId:'offline_pending'}}]}]}]};
+  assert.equal((await request('/api/pages/pending','PUT',{...payload('A pending passage.'),content})).status,200);
+  assert.equal((await request('/api/pages/pending/reviews','POST',{id:'offline_pending',snapshot:content,sources:[],target:{start:0,end:18,quote:'A pending passage.'}})).status,200);
+  const forged=structuredClone(content);forged.attrs!.annotations={version:1,initializedReviewIds:['offline_pending:reviewed']};
+  assert.equal((await request('/api/pages/pending','PUT',{...payload('A pending passage.',1),content:forged})).status,400);
+  assert.throws(()=>validateDocument({type:'doc',content:[{type:'correctionPoint',attrs:{reviewId:'offline_pending',correctionId:'x'}}]}));
+  assert.throws(()=>validateDocument({type:'doc',content:[{type:'paragraph',content:[{type:'correctionPoint',attrs:{reviewId:'x',correctionId:'x',replacement:'fake'}}]}]}));
+});
+
+test('leaf nodes cannot hide annotation references outside the binding collector',()=>{
+  const hidden:DocNode={type:'paragraph',content:[{type:'correctionPoint',attrs:{reviewId:'unknown_review',correctionId:'unknown_correction'}}]};
+  for (const type of ['text','hardBreak','horizontalRule','image','correctionPoint']) {
+    const leaf:DocNode={type,content:[hidden],...(type==='text'?{text:'visible'}:{}),...(type==='image'?{attrs:{src:'/api/files/fixture'}}:{}),...(type==='correctionPoint'?{attrs:{reviewId:'known',correctionId:'known'}}:{})};
+    assert.throws(()=>validateDocument({type:'doc',content:[{type:'paragraph',content:[leaf]}]}),/Leaf document nodes/);
+  }
+  assert.throws(()=>validateDocument({type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'plain',content:[]}]}]}),/Leaf document nodes/);
 });

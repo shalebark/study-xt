@@ -1,13 +1,13 @@
 # study-xt
 
-A browser-first Japanese study notebook. Write on one ruled paper surface, attach sources, select a passage for review, and receive red-pen corrections on that same page. Original writing stays intact. Teacher notes are readable by the learner and writable only through the teacher API/MCP credential.
+A browser-first Japanese study notebook. Write on one ruled paper surface, attach sources, select a passage for review, and receive red-pen corrections on that editable page. Teacher marks sit above the words when space permits, or nearby to the right. Editing corrected text removes its marks; native undo/redo restores them. Teacher notes are readable by the learner and writable only through the teacher API/MCP credential.
 
 ## First version
 
 - Hover/focus side-folder drawers for page creation, nesting and search; a matching Sources drawer on the right.
-- Markdown editing shortcuts and selection formatting for weight, underline, color, size and highlight.
+- Markdown editing shortcuts and a selection toolbar for weight, underline, font, color, size and highlight.
 - Right-click copy/paste controls, including selected copying without teacher corrections.
-- Selected-passage reviews with margin checks, inline corrections and explanations.
+- Selected-passage reviews with red margin checks, nearby corrections and local explanation popovers; no separate reviewed-copy mode.
 - Read-only teacher pages and sources, enforced on the server.
 - Local IndexedDB saving, offline edits, queued reviews/uploads and conflict copies.
 - Text, audio, image and PDF sources; timestamped transcript playback.

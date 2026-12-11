@@ -1,4 +1,5 @@
 import { documentText, type Correction, type DocNode, type Page, type Review } from './model.ts';
+import { activeCorrections } from './annotations.ts';
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 export interface CopyRange { start: number; end: number }
@@ -95,7 +96,7 @@ export function documentHtml(doc: DocNode, corrections: Correction[] = [], reque
       const b = positions[index + 1];
       const original = escapeHtml(text.slice(a - start, b - start));
       const corrected = sorted.some(c => c.start < b && c.end > a);
-      html += corrected ? `<del style="color:#a93b35">${original}</del>` : original;
+      html += corrected ? `<del style="text-decoration-color:#b4483c">${original}</del>` : original;
       html += replacementAt(b);
     }
     return html;
@@ -113,9 +114,12 @@ export function documentHtml(doc: DocNode, corrections: Correction[] = [], reque
       if (mark.type === 'code') html = `<code>${html}</code>`;
       if (mark.type === 'textStyle') {
         const styles: string[] = [];
-        const color = mark.attrs?.color, size = mark.attrs?.fontSize;
+        const color = mark.attrs?.color, size = mark.attrs?.fontSize, family = mark.attrs?.fontFamily;
         if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) styles.push(`color:${color}`);
         if (typeof size === 'string' && /^\d{2}px$/.test(size) && Number.parseInt(size, 10) >= 14 && Number.parseInt(size, 10) <= 36) styles.push(`font-size:${size}`);
+        if (family === 'handwriting') styles.push('font-family:Caveat,Zen Kurenaido,cursive');
+        if (family === 'serif') styles.push('font-family:Georgia,Yu Mincho,serif');
+        if (family === 'sans') styles.push('font-family:Arial,Yu Gothic,sans-serif');
         if (styles.length) html = `<span style="${styles.join(';')}">${html}</span>`;
       }
       if (mark.type === 'highlight') {
@@ -165,6 +169,17 @@ export function clipboardContents(page: Page, withCorrections: boolean, requeste
   const currentText = documentText(page.content);
   const range = normalizedRange(currentText, requestedRange);
   const currentHtml = documentHtml(page.content, [], requestedRange);
+  if (page.content.attrs?.annotations) {
+    const corrections = withCorrections ? selectedCorrections(activeCorrections(page.content, page.reviews), range, !requestedRange) : [];
+    const selectedText = currentText.slice(range.start, range.end);
+    const relative = corrections.map(c => ({ ...c, start: c.start - range.start, end: c.end - range.start, quote: currentText.slice(c.start, c.end) }));
+    const notesText = corrections.map((c, i) => `[${i + 1}] ${c.explanation}`).join('\n');
+    const notesHtml = corrections.length ? `<aside style="color:#b4483c"><ol>${corrections.map(c => `<li>${escapeHtml(c.explanation)}</li>`).join('')}</ol></aside>` : '';
+    return {
+      text: annotatedText(selectedText, relative) + (notesText ? `\n\nTeacher’s corrections\n${notesText}` : ''),
+      html: documentHtml(page.content, corrections, requestedRange) + notesHtml,
+    };
+  }
   const review = withCorrections ? combinedCompletedReview(page) : undefined;
   if (!review) return { text: currentText.slice(range.start, range.end), html: currentHtml };
   const changed = JSON.stringify(page.content) !== JSON.stringify(review.snapshot);

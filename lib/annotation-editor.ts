@@ -1,0 +1,223 @@
+import { Extension, Mark, Node, mergeAttributes, type Editor } from '@tiptap/core';
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
+import { isHistoryTransaction, redo, undo } from '@tiptap/pm/history';
+import type { Mark as PMMark, Node as PMNode } from '@tiptap/pm/model';
+import { documentOffsetAt, editorDocumentText, positionAtDocumentOffset, resolveReviewTarget } from './editor-formatting.ts';
+import type { Review, ReviewTarget } from './model.ts';
+
+export const AnnotationDocument = Extension.create({
+  name: 'annotationDocument',
+  addGlobalAttributes() { return [{ types: ['doc'], attributes: { annotations: { default: null, rendered: false } } }]; },
+});
+
+export const CorrectionAnchor = Mark.create({
+  name: 'correctionAnchor', inclusive: false, excludes: '',
+  addAttributes() { return { reviewId: { default: null }, correctionId: { default: null } }; },
+  parseHTML() { return []; },
+  renderHTML({ HTMLAttributes }) { return ['span', mergeAttributes(HTMLAttributes, { class: 'correction-original', 'data-correction-id': `${HTMLAttributes.reviewId}_${HTMLAttributes.correctionId}` }), 0]; },
+});
+export const ReviewAnchor = Mark.create({
+  name: 'reviewAnchor', inclusive: false, excludes: '',
+  addAttributes() { return { reviewId: { default: null } }; },
+  parseHTML() { return []; },
+  renderHTML({ HTMLAttributes }) { return ['span', mergeAttributes(HTMLAttributes, { class: 'review-anchor' }), 0]; },
+});
+export const CorrectionPoint = Node.create({
+  name: 'correctionPoint', inline: true, group: 'inline', atom: true, selectable: false,
+  addAttributes() { return { reviewId: { default: null }, correctionId: { default: null } }; },
+  parseHTML() { return []; },
+  renderHTML({ HTMLAttributes }) { return ['span', mergeAttributes(HTMLAttributes, { class: 'correction-point', 'aria-hidden': 'true' })]; },
+  renderText() { return ''; },
+});
+
+export interface EditorBinding { key: string; type: 'correctionAnchor' | 'reviewAnchor' | 'correctionPoint'; reviewId: string; correctionId?: string; from: number; to: number }
+export function editorBindings(doc: PMNode): EditorBinding[] {
+  const bindings = new Map<string, EditorBinding>();
+  doc.descendants((node, position) => {
+    if (node.type.name === 'correctionPoint') {
+      const { reviewId, correctionId } = node.attrs;
+      const key = `correction:${reviewId}:${correctionId}`;
+      bindings.set(key, { key, type: 'correctionPoint', reviewId, correctionId, from: position, to: position + node.nodeSize });
+    }
+    if (!node.isText && node.type.name !== 'hardBreak') return;
+    for (const mark of node.marks) {
+      if (!['correctionAnchor', 'reviewAnchor'].includes(mark.type.name)) continue;
+      const { reviewId, correctionId } = mark.attrs;
+      const key = mark.type.name === 'reviewAnchor' ? `review:${reviewId}` : `correction:${reviewId}:${correctionId}`;
+      const previous = bindings.get(key);
+      if (previous) { previous.from = Math.min(previous.from, position); previous.to = Math.max(previous.to, position + node.nodeSize); }
+      else bindings.set(key, { key, type: mark.type.name as EditorBinding['type'], reviewId, correctionId, from: position, to: position + node.nodeSize });
+    }
+  });
+  return [...bindings.values()];
+}
+
+const annotationEditKey = new PluginKey<Map<string, string>>('annotation-edits');
+function bindingQuotes(doc: PMNode): Map<string, string> {
+  const text = editorDocumentText(doc);
+  return new Map(editorBindings(doc).map(binding => [binding.key, binding.type === 'correctionPoint' ? ''
+    : text.slice(documentOffsetAt(doc, binding.from), documentOffsetAt(doc, binding.to))]));
+}
+export function annotationEditPlugin() {
+  return new Plugin<Map<string, string>>({
+    key: annotationEditKey,
+    state: {
+      init: (_config, state) => bindingQuotes(state.doc),
+      apply(transaction, previous) {
+        if (!transaction.docChanged || transaction.getMeta(annotationEditKey) || isHistoryTransaction(transaction)) return previous;
+        if (!transaction.getMeta('annotation:seed') && transaction.getMeta('addToHistory') !== false) return previous;
+        const next = new Map(previous);
+        // Existing immutable references keep their original quote. New refs
+        // arrive through validated persisted documents or teacher seeding.
+        for (const [key, quote] of bindingQuotes(transaction.doc)) if (!next.has(key)) next.set(key, quote);
+        return next;
+      },
+    },
+    appendTransaction(transactions, _oldState, state) {
+      const edits = transactions.filter(tr => tr.docChanged && !tr.getMeta('annotation:seed') && !tr.getMeta(annotationEditKey) && !isHistoryTransaction(tr));
+      const historical = transactions.some(tr => tr.docChanged && isHistoryTransaction(tr));
+      if (!edits.length && !historical) return null;
+      const invalid = new Set<string>();
+      for (const tr of edits) tr.steps.forEach((step, index) => {
+        const bindings = editorBindings(tr.docs[index]);
+        step.getMap().forEach((oldStart, oldEnd) => {
+          for (const binding of bindings) {
+            const touched = oldStart === oldEnd ? oldStart > binding.from && oldStart < binding.to : oldStart < binding.to && oldEnd > binding.from;
+            if (touched) invalid.add(binding.key);
+          }
+        });
+      });
+      if (historical) {
+        const expected = annotationEditKey.getState(state);
+        for (const [key, quote] of bindingQuotes(state.doc)) if (expected?.has(key) && expected.get(key) !== quote) invalid.add(key);
+      }
+      if (!invalid.size) return null;
+      const tr = state.tr;
+      const points: EditorBinding[] = [];
+      state.doc.descendants((node, pos) => {
+        if (node.type.name === 'correctionPoint') {
+          if (invalid.has(`correction:${node.attrs.reviewId}:${node.attrs.correctionId}`)) points.push({ key: '', type: 'correctionPoint', reviewId: node.attrs.reviewId, from: pos, to: pos + node.nodeSize });
+        }
+        for (const mark of node.marks) {
+          const key = mark.type.name === 'reviewAnchor' ? `review:${mark.attrs.reviewId}` : mark.type.name === 'correctionAnchor' ? `correction:${mark.attrs.reviewId}:${mark.attrs.correctionId}` : '';
+          if (invalid.has(key)) tr.removeMark(pos, pos + node.nodeSize, mark);
+        }
+      });
+      for (const point of points.sort((a, b) => b.from - a.from)) tr.delete(point.from, point.to);
+      if (!tr.steps.length) return null;
+      tr.setMeta(annotationEditKey, true);
+      // PM folds an append to a history transaction into its inverse event;
+      // it does not become a separate undo step or erase the redo stack.
+      return historical ? tr.setMeta('addToHistory', false) : tr;
+    },
+  });
+}
+export const AnnotationEditing = Extension.create({
+  name: 'annotationEditing',
+  priority: 1100,
+  addProseMirrorPlugins() { return [annotationEditPlugin()]; },
+  addKeyboardShortcuts() {
+    return { 'Mod-z': () => undo(this.editor.state, this.editor.view.dispatch), 'Mod-Shift-z': () => redo(this.editor.state, this.editor.view.dispatch), 'Mod-y': () => redo(this.editor.state, this.editor.view.dispatch) };
+  },
+});
+
+export interface PendingReview { reviewId: string; target: ReviewTarget; snapshot: import('./model.ts').DocNode }
+function addTextAnnotation(tr: Transaction, from: number, to: number, mark: PMMark) {
+  tr.doc.nodesBetween(from, to, (node, position) => {
+    if (node.type.name === 'correctionPoint') return false;
+    if (node.isText || node.type.name === 'hardBreak') {
+      const start = Math.max(from, position), end = Math.min(to, position + node.nodeSize);
+      if (end > start) tr.addMark(start, end, mark);
+      return false;
+    }
+    return true;
+  });
+}
+/** Bind teacher records once, with a non-history transaction; never reset writing. */
+export function seedAnnotationTransaction(editor: Editor, reviews: Review[], pending: PendingReview[] = []): Transaction | null {
+  const { doc, schema } = editor.state;
+  const initialized = new Set<string>(doc.attrs.annotations?.initializedReviewIds ?? []);
+  const text = editorDocumentText(doc);
+  const tr = editor.state.tr;
+  const points: { position: number; reviewId: string; correctionId: string }[] = [];
+  const removedPoints = new Map<string, EditorBinding>();
+  const reviewById = new Map(reviews.map(review => [review.id, review]));
+  const initialSize = initialized.size;
+  const markTarget = (reviewId: string, target: ReviewTarget | undefined, snapshotText: string) => {
+    const key = `${reviewId}:marked`;
+    if (initialized.has(key)) return;
+    initialized.add(key);
+    if (!target) return;
+    const resolved = resolveReviewTarget(text, snapshotText, target);
+    if (resolved) addTextAnnotation(tr, positionAtDocumentOffset(doc, resolved.start), positionAtDocumentOffset(doc, resolved.end, true), schema.marks.reviewAnchor.create({ reviewId }));
+  };
+  const supersedeOlder = (newer: Review) => {
+    if (!newer.target) return;
+    const scope = resolveReviewTarget(text, newer.snapshotText, newer.target);
+    if (!scope) return;
+    const bindings = editorBindings(tr.doc);
+    const superseded = (reviewId: string, from: number, to: number, point: boolean) => {
+      const older = reviewById.get(reviewId);
+      if (!older || older.id === newer.id || older.status !== 'reviewed' || older.submittedAt > newer.submittedAt || (older.submittedAt === newer.submittedAt && (older.completedAt ?? 0) > (newer.completedAt ?? 0))) return false;
+      const target = older.target ?? { start: 0, end: older.snapshotText.length, quote: older.snapshotText };
+      let owner = resolveReviewTarget(text, older.snapshotText, target);
+      if (!owner) {
+        const liveScope = bindings.find(binding => binding.type === 'reviewAnchor' && binding.reviewId === older.id);
+        if (liveScope) owner = { start: documentOffsetAt(doc, liveScope.from), end: documentOffsetAt(doc, liveScope.to) };
+      }
+      const start = documentOffsetAt(doc, from), end = point ? start : documentOffsetAt(doc, to);
+      // A nonempty surviving correction is itself a proven part of its old
+      // scope. Points need that scope to avoid stealing an adjacent insertion.
+      owner ??= !point ? { start, end } : null;
+      if (!owner || owner.start >= scope.end || owner.end <= scope.start) return false;
+      return point ? start >= scope.start && start <= scope.end : start < scope.end && end > scope.start;
+    };
+    for (const binding of bindings) {
+      if (binding.type === 'reviewAnchor' || !superseded(binding.reviewId, binding.from, binding.to, binding.type === 'correctionPoint')) continue;
+      if (binding.type === 'correctionPoint') removedPoints.set(binding.key, binding);
+      else tr.removeMark(binding.from, binding.to, schema.marks.correctionAnchor.create({ reviewId: binding.reviewId, correctionId: binding.correctionId }));
+    }
+    for (let i = points.length - 1; i >= 0; i--) if (superseded(points[i].reviewId, points[i].position, points[i].position, true)) points.splice(i, 1);
+  };
+  for (const review of [...reviews].sort((a, b) => a.submittedAt - b.submittedAt)) {
+    markTarget(review.id, review.target, review.snapshotText);
+    const phase = `${review.id}:reviewed`;
+    if (review.status !== 'reviewed' || initialized.has(phase)) continue;
+    initialized.add(phase);
+    supersedeOlder(review);
+    for (const correction of review.corrections) {
+      const attrs = { reviewId: review.id, correctionId: correction.id };
+      if (correction.start === correction.end) {
+        // Empty quotes cannot prove identity: the prefix before offset zero is
+        // equal in every document. Bind insertions through their unchanged
+        // selected passage (or the full context for legacy page reviews).
+        const target = review.target ?? { start: 0, end: review.snapshotText.length, quote: review.snapshotText };
+        const scope = target.quote ? resolveReviewTarget(text, review.snapshotText, target)
+          : text === review.snapshotText ? { start: 0, end: 0 } : null;
+        const position = scope ? correction.start + scope.start - target.start : undefined;
+        if (position !== undefined) points.push({ position: positionAtDocumentOffset(doc, position, true), ...attrs });
+      } else {
+        const resolved = resolveReviewTarget(text, review.snapshotText, { start: correction.start, end: correction.end, quote: correction.quote });
+        if (resolved) addTextAnnotation(tr, positionAtDocumentOffset(doc, resolved.start), positionAtDocumentOffset(doc, resolved.end, true), schema.marks.correctionAnchor.create(attrs));
+      }
+    }
+  }
+  for (const item of pending) {
+    // Pending snapshots use the same text convention, without requiring a server acknowledgement.
+    const snapshot = schema.nodeFromJSON(item.snapshot);
+    markTarget(item.reviewId, item.target, editorDocumentText(snapshot));
+  }
+  // All coordinates refer to the original document. Descending operations
+  // preserve them even when a newer review replaces an existing point.
+  const pointEdits = [
+    ...[...removedPoints.values()].map(binding => ({ type: 'delete' as const, position: binding.from, to: binding.to, reviewId: binding.reviewId, correctionId: binding.correctionId })),
+    ...points.map(point => ({ ...point, type: 'insert' as const, to: point.position })),
+  ].sort((a, b) => b.position - a.position || (a.type === 'delete' ? -1 : 1));
+  for (const point of pointEdits) {
+    if (point.type === 'delete') tr.delete(point.position, point.to);
+    else tr.insert(point.position, schema.nodes.correctionPoint.create({ reviewId: point.reviewId, correctionId: point.correctionId }));
+  }
+  if (initialized.size === initialSize) return null;
+  tr.setDocAttribute('annotations', { version: 1, initializedReviewIds: [...initialized] });
+  return tr.setMeta('annotation:seed', true).setMeta('addToHistory', false);
+}

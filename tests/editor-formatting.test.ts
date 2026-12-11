@@ -5,6 +5,7 @@ import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
 import { COLOR_PALETTE, FONT_SIZES, Highlight, TextStyle, documentOffsetAt, documentTextBlocks, editorDocumentText, floatingPosition, headingPrefix, isFontSize, isTextColor, positionAtDocumentOffset, resolveReviewTarget, sameEditorSelection, selectionDocumentRange } from '../lib/editor-formatting.ts';
 import { documentText } from '../lib/model.ts';
+import { AnnotationDocument, CorrectionAnchor, CorrectionPoint, ReviewAnchor } from '../lib/annotation-editor.ts';
 
 test('heading prefixes accept compact Japanese/English forms and preserve the text', () => {
   assert.deepEqual(headingPrefix('#asdf'), { level: 1, prefixLength: 1, text: 'asdf' });
@@ -84,5 +85,19 @@ test('formatting marks use only safe inline colors and supported font sizes', ()
   assert.equal(isFontSize('calc(100vw)'), false);
   const schema = getSchema([StarterKit, TextStyle, Highlight]);
   const marks = [schema.marks.textStyle.create({ color: '#b3483a', fontSize: FONT_SIZES[2] }), schema.marks.highlight.create({ color: '#fff2a8' })];
-  assert.deepEqual(JSON.parse(JSON.stringify(marks.map(mark => mark.toJSON()))), [{ type: 'textStyle', attrs: { color: '#b3483a', fontSize: '20px' } }, { type: 'highlight', attrs: { color: '#fff2a8' } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(marks.map(mark => mark.toJSON()))), [{ type: 'textStyle', attrs: { color: '#b3483a', fontSize: '20px', fontFamily: null } }, { type: 'highlight', attrs: { color: '#fff2a8' } }]);
+});
+
+test('zero-width teacher insertion anchors never change text or selection offsets', () => {
+  const schema = getSchema([StarterKit, AnnotationDocument, CorrectionAnchor, ReviewAnchor, CorrectionPoint]);
+  const doc = schema.nodeFromJSON({ type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: 'A' },
+    { type: 'correctionPoint', attrs: { reviewId: 'review', correctionId: 'point' } },
+    { type: 'text', text: '😀B' },
+  ] }] });
+  assert.equal(editorDocumentText(doc), 'A😀B');
+  assert.equal(documentText(doc.toJSON()), 'A😀B');
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(position => documentOffsetAt(doc, position)), [0, 1, 1, 2, 3, 4]);
+  for (let offset = 0; offset <= 4; offset++) assert.equal(documentOffsetAt(doc, positionAtDocumentOffset(doc, offset)), offset);
+  assert.deepEqual(selectionDocumentRange(doc, 3, 6), { start: 1, end: 4 });
 });

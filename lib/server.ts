@@ -1,4 +1,5 @@
 import { documentText, emptyDocument, hashDocument, textDocument, validateCorrections, validateParent, validateReviewTarget, type Page, type Review, type Source, type DocNode, type Correction } from './model.ts';
+import { validateAnnotationReferences } from './annotations.ts';
 
 export interface NotebookEnv { DB: D1Database; BUCKET: R2Bucket; TEACHER_TOKEN?: string; NOTEBOOK_LOCAL_PREVIEW?: string }
 class HttpError extends Error { status:number; details:Record<string,unknown>; constructor(status: number, message: string, details: Record<string, unknown> = {}) { super(message); this.status=status; this.details=details; } }
@@ -32,29 +33,40 @@ export function validateDocument(value: unknown): DocNode {
   const doc = object(value);
   if (doc.type !== 'doc' || !Array.isArray(doc.content)) fail(400, 'Expected a document with content.');
   let nodes = 0;
-  function walk(value: unknown, depth: number) {
+  function walk(value: unknown, depth: number, parentType?: string) {
     const n = object(value);
     if (++nodes > 30000 || depth > 30) fail(400, 'Document is too complex.');
-    if (typeof n.type !== 'string' || !['doc','paragraph','text','heading','bulletList','orderedList','listItem','blockquote','codeBlock','hardBreak','horizontalRule','image'].includes(n.type)) fail(400, 'Unsupported document block.');
+    if (typeof n.type !== 'string' || !['doc','paragraph','text','heading','bulletList','orderedList','listItem','blockquote','codeBlock','hardBreak','horizontalRule','image','correctionPoint'].includes(n.type)) fail(400, 'Unsupported document block.');
     if (n.text !== undefined && typeof n.text !== 'string') fail(400, 'Invalid document text.');
+    if (['text','hardBreak','horizontalRule','image','correctionPoint'].includes(String(n.type)) && n.content !== undefined) fail(400, 'Leaf document nodes cannot contain child blocks.');
     if (n.attrs) {
       const attrs = object(n.attrs);
       if (n.type === 'image') {
         const src = attrs.src;
         if (typeof src !== 'string' || (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(src) && !/^\/api\/files\/[a-zA-Z0-9_-]+$/.test(src))) fail(400, 'Ink must be a safe image.');
       }
+      if (n.type === 'correctionPoint' && (Object.keys(attrs).some(key => !['reviewId','correctionId'].includes(key)) || !isId(attrs.reviewId) || typeof attrs.correctionId !== 'string' || !attrs.correctionId || attrs.correctionId.length > 1000)) fail(400, 'Invalid correction point reference.');
     }
+    if (n.type === 'correctionPoint' && (!n.attrs || n.text !== undefined || n.content !== undefined)) fail(400, 'Correction points are empty annotation atoms.');
+    if (n.type === 'correctionPoint' && !['paragraph','heading'].includes(parentType??'')) fail(400, 'Correction points must be inline with writing.');
     if (n.marks !== undefined) {
       if (!Array.isArray(n.marks)) fail(400, 'Invalid marks.');
       for (const raw of n.marks) {
         const mark = object(raw);
-        if (!['bold','italic','strike','underline','code','link','textStyle','highlight'].includes(String(mark.type))) fail(400, 'Unsupported text formatting.');
+        if (!['bold','italic','strike','underline','code','link','textStyle','highlight','correctionAnchor','reviewAnchor'].includes(String(mark.type))) fail(400, 'Unsupported text formatting.');
+        if (mark.type === 'correctionAnchor' || mark.type === 'reviewAnchor') {
+          const attrs = object(mark.attrs);
+          const allowed = mark.type === 'correctionAnchor' ? ['reviewId','correctionId'] : ['reviewId'];
+          if (!['text','hardBreak','image'].includes(String(n.type)) || Object.keys(attrs).some(key => !allowed.includes(key)) || !isId(attrs.reviewId) || (mark.type === 'correctionAnchor' && (typeof attrs.correctionId !== 'string' || !attrs.correctionId || attrs.correctionId.length > 1000))) fail(400, 'Invalid annotation anchor reference.');
+          if (n.type !== 'image' && !['paragraph','heading','codeBlock'].includes(parentType??'')) fail(400, 'Annotation marks must be inline with writing.');
+        }
         if (mark.type === 'textStyle' || mark.type === 'highlight') {
           const attrs = object(mark.attrs ?? {});
-          const allowed = mark.type === 'textStyle' ? ['color', 'fontSize'] : ['color'];
+          const allowed = mark.type === 'textStyle' ? ['color', 'fontSize', 'fontFamily'] : ['color'];
           if (Object.keys(attrs).some(key => !allowed.includes(key))) fail(400, 'Unsupported text style attribute.');
           if (attrs.color !== undefined && attrs.color !== null && (typeof attrs.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(attrs.color))) fail(400, 'Text colors must be six-digit hex values.');
           if (attrs.fontSize !== undefined && attrs.fontSize !== null && (typeof attrs.fontSize !== 'string' || !/^(1[4-9]|2[0-9]|3[0-6])px$/.test(attrs.fontSize))) fail(400, 'Font size must be an integer from 14px to 36px.');
+          if (attrs.fontFamily !== undefined && attrs.fontFamily !== null && !['handwriting','serif','sans'].includes(String(attrs.fontFamily))) fail(400, 'Choose a supported font family.');
         }
         if (mark.type === 'link') {
           const href = String(object(mark.attrs).href ?? '');
@@ -62,7 +74,7 @@ export function validateDocument(value: unknown): DocNode {
         }
       }
     }
-    if (n.content !== undefined) { if (!Array.isArray(n.content)) fail(400, 'Invalid blocks.'); for (const child of n.content) walk(child, depth + 1); }
+    if (n.content !== undefined) { if (!Array.isArray(n.content)) fail(400, 'Invalid blocks.'); for (const child of n.content) walk(child, depth + 1,String(n.type)); }
   }
   walk(doc, 0);
   return doc as unknown as DocNode;
@@ -108,6 +120,7 @@ export async function saveStudentPage(env: NotebookEnv, id: string, value: Recor
   const pages=rows.results.map(r=>({id:r.id,parentId:r.parent_id,section:r.section,archived:Boolean(r.archived)}));
   const existing=pages.some(p=>p.id===id)?await pageById(env,id):undefined;
   if (existing?.section === 'teacher') fail(403, 'Teacher pages are read only.');
+  try { validateAnnotationReferences(doc,existing?.reviews??[],{allowPendingReviews:true}); } catch(error) { fail(400,(error as Error).message); }
   const candidate = { id, parentId:value.parentId as string|null, section:'student' as const };
   try { validateParent(candidate,pages); } catch (e) { fail(400,(e as Error).message); }
   if (value.archived && pages.some(p=>p.parentId===id && !p.archived)) fail(409, 'Archive child pages before their parent.');
@@ -136,6 +149,7 @@ async function markReview(env: NotebookEnv, pageId: string, value: Record<string
   const page=await pageById(env,pageId);
   if (page.section!=='student' || page.archived) fail(403,'Only an active student page can be marked for review.');
   const snapshot=validateDocument(value.snapshot), sources=validateSources(value.sources), hash=await hashDocument(snapshot);
+  try { validateAnnotationReferences(snapshot,page.reviews,{allowPendingReviews:true}); } catch(error) { fail(400,(error as Error).message); }
   let targetJson: string | null = null;
   if (value.target !== undefined && value.target !== null) {
     try { targetJson=JSON.stringify(validateReviewTarget(documentText(snapshot),value.target)); } catch(error) { fail(400,(error as Error).message); }
@@ -236,6 +250,7 @@ export async function runTool(env: NotebookEnv, name: string, args: Record<strin
     if (parentId!==null && !isId(parentId)) fail(400,'Invalid parent.');
     try {validateParent({id,parentId:parentId as string|null,section:'teacher'},pages);} catch(e) {fail(400,(e as Error).message);}
     const content=args.content===undefined?textDocument(args.text as string):validateDocument(args.content),sources=args.sources===undefined?(existing?.sources??[]):validateSources(args.sources);
+    try { validateAnnotationReferences(content,existing?.reviews??[]); } catch(error) { fail(400,(error as Error).message); }
     if (existing && existing.revision!==args.baseRevision) throw new HttpError(409,'Teacher note changed; read it before updating.',{page:existing});
     if (existing) {
       const r=await env.DB.prepare("UPDATE pages SET title=?,parent_id=?,content=?,sources=?,revision=revision+1,updated_at=? WHERE id=? AND section='teacher' AND revision=?").bind(args.title,parentId,JSON.stringify(content),JSON.stringify(sources),Date.now(),id,args.baseRevision).run();

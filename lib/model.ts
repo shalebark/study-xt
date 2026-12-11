@@ -6,6 +6,10 @@ export interface DocNode {
   marks?: { type: string; attrs?: Record<string, unknown> }[];
   content?: DocNode[];
 }
+export interface AnnotationMetadata { version: 1; initializedReviewIds: string[] }
+export interface CorrectionReference { reviewId: string; correctionId: string }
+export interface ActiveCorrectionBinding extends Correction, CorrectionReference {}
+export interface ActiveReviewBinding extends ReviewTarget { reviewId: string }
 export interface Source {
   id: string;
   title: string;
