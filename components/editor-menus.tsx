@@ -97,7 +97,8 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
   const restoreSelection = useCallback(() => {
     if (!editor || editor.isDestroyed) return false;
     const range = selectionRef.current;
-    if (range) editor.chain().focus().setTextSelection({ from: range.from, to: range.to }).run();
+    // Re-setting an unchanged caret clears stored marks for upcoming writing.
+    if (range && !sameEditorSelection(range, editor.state.selection)) editor.chain().focus().setTextSelection({ from: range.from, to: range.to }).run();
     else editor.commands.focus();
     return true;
   }, [editor]);
