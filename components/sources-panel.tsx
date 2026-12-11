@@ -66,6 +66,6 @@ export default function SourcesPanel({page,readOnly,onChange,onClose}:{page:Page
       </div>}
       {!page.sources.length&&!adding&&<div className="sources-empty"><p>No sources</p></div>}
     </div>
-    
+
   </aside>;
 }
