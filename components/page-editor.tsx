@@ -17,6 +17,7 @@ import { AnnotationDocument, AnnotationEditing, CorrectionAnchor, CorrectionPoin
 import EditorMenus from './editor-menus';
 import WritingCaret from './writing-caret';
 import CorrectionOverlay from './correction-overlay';
+import PencilStrokeLayer from './pencil-stroke-layer';
 
 export { copyPage } from '../lib/clipboard.ts';
 
@@ -316,6 +317,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
   return <div className={`page-editor${readOnly ? ' is-readonly' : ''}`} ref={rootRef}>
     <div className="editor-surface"><EditorContent editor={editor} /></div>
     {editable && <WritingCaret editor={editor} />}
+    <PencilStrokeLayer editor={editor} />
     {showCorrections && <CorrectionOverlay editor={editor} corrections={corrections} />}
     <EditorMenus editor={editor} page={page} flush={flush} allowEditing={editable} />
     {slash && editable && filteredCommands.length > 0 && <div className="slash-menu" id={`slash-menu-${page.id}`} role="listbox" aria-label="Insert text" style={{ left: slash.left, top: slash.top }}>
