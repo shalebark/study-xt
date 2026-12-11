@@ -16,13 +16,13 @@ The browser app is the current iteration surface. Keep desktop/mobile behavior i
 
 ## Visual direction
 
-Keep only the tips of the side sticky tabs visible at rest. Approaching their edge region slides them into view with a short transform animation; keyboard focus and pinned drawers also reveal them. Respect reduced-motion preferences. Remove the vertical red paper margin, underline H1 text, and keep the native underline caret consistent across text descendants and empty lines (including the editor gap cursor).
+Keep only the tips of the side sticky tabs visible at rest. Approaching their edge region slides them into view with a short transform animation; keyboard focus and pinned drawers also reveal them. Respect reduced-motion preferences. Remove the vertical red paper margin, underline H1 text, and retain the standard native vertical text caret.
 
 Excalidraw is the reference for a loose, minimal, paper-like feeling. The entire writing surface is paper, with a single continuous ruling layer independent of editor elements, headings, images or formatting. Do not restart ruling inside paragraphs. Keep small handwritten English/Japanese and graphite ink. Tilted folder tabs reveal My notes/Teacher's notes drawers at the left edge; Sources lives at the right. Keep controls out of the writing until hovered, focused or selected. No static formatting toolbar, Ctrl K label or block hint.
 
 Selected text opens a toolbar above the selection for bold/italic/underline, font family, color, font size and highlight. Background color means text highlight, not a new paragraph/card background. Use familiar Markdown typing shortcuts, including # + space; also honor the requested #text heading conversion on Enter. Preserve Japanese IME composition.
 
-The writing default is 16px, with every integer size from 8px to 36px selectable. Preserve the original Caveat English letterforms and spacing, with Zen Kurenaido covering Japanese. Use the browser's native underline caret where `caret-shape: underscore` is supported, so the vertical caret does not cross the handwriting. Unsupported browsers retain their normal native caret; do not replace the font or emulate input with a custom cursor. Teacher writing uses locally bundled Klee One, separately measured for annotation placement. Its OFL license is distributed at `/licenses/Klee-One-OFL.txt`.
+The writing default is 16px, with every integer size from 8px to 36px selectable. Preserve the original Caveat English letterforms and spacing, with Zen Kurenaido covering Japanese. Use the standard native vertical caret. Accept its overlap with slanted English handwriting; preserve the handwriting font and spacing. Teacher writing uses locally bundled Klee One, separately measured for annotation placement. Its OFL license is distributed at `/licenses/Klee-One-OFL.txt`.
 
 Remove the former Tsuzuri name and icon. No replacement logo, slogans, motivational footer, tape decoration or promotional review section. The main purpose of the screen is writing.
 
@@ -35,5 +35,3 @@ Keep network requests, whole-app rendering and unnecessary saves out of the keys
 The interaction research uses Notion's official [writing/editing guide](https://www.notion.com/help/writing-and-editing-basics) and [text styling guide](https://www.notion.com/help/customize-and-style-your-content). This app follows selected-text formatting and Markdown typing while honoring the learner's specific changes: side-folder page creation, compact #text conversion, explicit font sizes and selected-passage review actions.
 
 Formatting opens at a plain text cursor as well as a selected passage. The font controls show the resolved current size rather than an unspecified Size label. With no formatting bar open, hovering over writing shows a small non-interactive font-family and size label without changing the cursor or text.
-
-The writing caret is a measured horizontal underline for focused, collapsed text selections, because native caret-shape parsing did not guarantee consistent painting on blank lines. It follows editor transactions, scrolling and viewport changes, and restores the native caret for IME composition, non-text selections, unfocused writing, or unavailable measurements. It never changes the font or text.
