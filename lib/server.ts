@@ -65,7 +65,7 @@ export function validateDocument(value: unknown): DocNode {
           const allowed = mark.type === 'textStyle' ? ['color', 'fontSize', 'fontFamily'] : ['color'];
           if (Object.keys(attrs).some(key => !allowed.includes(key))) fail(400, 'Unsupported text style attribute.');
           if (attrs.color !== undefined && attrs.color !== null && (typeof attrs.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(attrs.color))) fail(400, 'Text colors must be six-digit hex values.');
-          if (attrs.fontSize !== undefined && attrs.fontSize !== null && (typeof attrs.fontSize !== 'string' || !/^(1[4-9]|2[0-9]|3[0-6])px$/.test(attrs.fontSize))) fail(400, 'Font size must be an integer from 14px to 36px.');
+          if (attrs.fontSize !== undefined && attrs.fontSize !== null && (typeof attrs.fontSize !== 'string' || !/^(?:[89]|[12][0-9]|3[0-6])px$/.test(attrs.fontSize))) fail(400, 'Font size must be an integer from 8px to 36px.');
           if (attrs.fontFamily !== undefined && attrs.fontFamily !== null && !['handwriting','serif','sans'].includes(String(attrs.fontFamily))) fail(400, 'Choose a supported font family.');
         }
         if (mark.type === 'link') {

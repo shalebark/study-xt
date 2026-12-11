@@ -6,7 +6,7 @@ The current delivery is the browser app. Desktop and mobile should share the sam
 
 | Area | Desktop browser | Mobile/tablet browser |
 | --- | --- | --- |
-| Writing | Markdown typing; formatting popup on text selection, native undo/redo | The same document and selected-text controls, with touch selection and the system keyboard |
+| Writing | Single-line Enter, natural wrapping, Markdown typing, selected-text formatting and native undo/redo | The same document and controls, with touch selection and the system keyboard |
 | Japanese input | Native IME; composing text must not trigger slash commands | Native Japanese keyboard/IME; conversion, prediction and selection must remain under the keyboard's control |
 | Pen input | Deferred; typing is the current input flow | Deferred; existing ink records remain readable |
 | Review | Select a passage, mark it contextually, show a margin check; immutable context | The same passage target and saved submission |
@@ -21,6 +21,8 @@ Pen and stylus input is deferred at the learner's request. Handwritten typefaces
 “Copy without corrections” sits immediately below Copy and exports the selected current student text. Standard copying includes the selected words, active changes and associated teacher explanations on that same editable page. It never includes neighboring unselected words or stale corrections that the student has removed.
 
 There is one editable page and no reviewed-copy switch. Opaque document bindings attach immutable teacher results to current writing; text edits remove affected bindings in the same native history event. Ctrl/Command+Z restores words and marks, and Ctrl/Command+Shift+Z redoes the edit. Latin and Japanese text need suitable local font coverage; an offline visit must not fall back to a different line rhythm because a remote font is unavailable. Slash-command handling ignores composition events and IME key code 229. Its focused editor exposes the active command to assistive technology. Document serialization is deferred briefly and flushed on blur, page switches, page hiding and explicit review/copy actions.
+
+New ordinary writing uses one hard line break per Enter without paragraph gaps; visual wrapping does not insert stored newlines. The default is 16px and selected text supports every size from 8px to 36px. Student Zen Kurenaido and teacher Klee One are bundled for both Latin and Japanese; the native caret follows the student font's advance metrics. Existing review snapshots retain their original text-offset convention.
 
 ## Verification before platform claims
 

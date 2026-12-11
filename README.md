@@ -6,6 +6,7 @@ A browser-first Japanese study notebook. Write on one ruled paper surface, attac
 
 - Hover/focus side-folder drawers for page creation, nesting and search; a matching Sources drawer on the right.
 - Markdown editing shortcuts and a selection toolbar for weight, underline, font, color, size and highlight.
+- Traditional one-line Enter and natural wrapping, with 16px default writing and selectable 8–36px sizes. Student and teacher writing use distinct local handwriting fonts.
 - Right-click copy/paste controls, including selected copying without teacher corrections.
 - Selected-passage reviews with red margin checks, nearby corrections and local explanation popovers; no separate reviewed-copy mode.
 - Read-only teacher pages and sources, enforced on the server.

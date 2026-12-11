@@ -22,7 +22,7 @@ export interface CorrectionOverlayProps {
 }
 
 const LABEL_SIZE = 15;
-const LABEL_LINE = 17;
+const LABEL_LINE = 19;
 const LABEL_PADDING = 6;
 const rectFromDOM = (rect: DOMRect | DOMRectReadOnly): AnnotationRect => annotationRect(rect.left, rect.top, rect.width, rect.height);
 
@@ -124,7 +124,8 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
       const context = measureContext.current ?? document.createElement('canvas').getContext('2d');
       measureContext.current = context;
       if (!context) return;
-      context.font = `500 ${LABEL_SIZE}px ${getComputedStyle(dom).fontFamily}`;
+      const teacherFamily = getComputedStyle(dom).getPropertyValue('--font-teacher').trim() || '"Klee One","Zen Kurenaido",cursive';
+      context.font = `400 ${LABEL_SIZE}px ${teacherFamily}`;
       const measured: MeasuredAnnotation[] = [];
       const nextAnchors = new Map<string, AnnotationRect>();
       for (const correction of current) {

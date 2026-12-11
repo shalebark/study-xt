@@ -135,7 +135,8 @@ test('selected text styles accept only bounded font sizes and literal hex colors
   assert.doesNotThrow(()=>validateDocument(styled('textStyle',{color:'#aabbCC',fontSize:'22px'})));
   assert.doesNotThrow(()=>validateDocument(styled('textStyle',{color:null,fontSize:null})));
   assert.doesNotThrow(()=>validateDocument(styled('highlight',{color:'#ffe8a1'})));
-  for (const attrs of [{color:'red'},{color:'url(https://evil.test)'},{color:'#abc'},{fontSize:'100px'},{fontSize:'22px;position:fixed'},{fontSize:'12px'},{style:'background:red'}]) assert.throws(()=>validateDocument(styled('textStyle',attrs)));
+  for (const attrs of [{color:'red'},{color:'url(https://evil.test)'},{color:'#abc'},{fontSize:'100px'},{fontSize:'22px;position:fixed'},{fontSize:'7px'},{fontSize:'37px'},{fontSize:'08px'},{fontSize:'8.5px'},{style:'background:red'}]) assert.throws(()=>validateDocument(styled('textStyle',attrs)));
+  for (let size=8;size<=36;size++) assert.doesNotThrow(()=>validateDocument(styled('textStyle',{fontSize:`${size}px`})));
   assert.throws(()=>validateDocument(styled('highlight',{color:'#ffe8a1',fontSize:'22px'})));
   for (const fontFamily of ['handwriting','serif','sans',null]) assert.doesNotThrow(()=>validateDocument(styled('textStyle',{fontFamily})));
   for (const fontFamily of ['Comic Sans','serif;position:fixed','url(https://evil.test)','']) assert.throws(()=>validateDocument(styled('textStyle',{fontFamily})));

@@ -84,8 +84,14 @@ test('formatting marks use only safe inline colors and supported font sizes', ()
   assert.equal(isFontSize('20px'), true);
   assert.equal(isFontSize('calc(100vw)'), false);
   const schema = getSchema([StarterKit, TextStyle, Highlight]);
-  const marks = [schema.marks.textStyle.create({ color: '#b3483a', fontSize: FONT_SIZES[2] }), schema.marks.highlight.create({ color: '#fff2a8' })];
+  const marks = [schema.marks.textStyle.create({ color: '#b3483a', fontSize: '20px' }), schema.marks.highlight.create({ color: '#fff2a8' })];
   assert.deepEqual(JSON.parse(JSON.stringify(marks.map(mark => mark.toJSON()))), [{ type: 'textStyle', attrs: { color: '#b3483a', fontSize: '20px', fontFamily: null } }, { type: 'highlight', attrs: { color: '#fff2a8' } }]);
+});
+
+test('font-size choices and imported styles cover every integer from 8px through 36px', () => {
+  assert.deepEqual(FONT_SIZES, Array.from({ length: 29 }, (_, index) => `${index + 8}px`));
+  for (let size = 8; size <= 36; size++) assert.equal(isFontSize(`${size}px`), true);
+  for (const size of ['7px','37px','08px','8.5px','8pt','16px;position:fixed','calc(16px)',16,null]) assert.equal(isFontSize(size), false);
 });
 
 test('zero-width teacher insertion anchors never change text or selection offsets', () => {

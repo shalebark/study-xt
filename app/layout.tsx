@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import '@fontsource/zen-kurenaido/400.css';
 import '@fontsource/caveat/500.css';
+import '@fontsource/klee-one/400.css';
 import OfflineSupport from '../components/offline-support';
 import "./globals.css";
 

@@ -5,7 +5,8 @@ The browser app is the current iteration surface. Keep desktop/mobile behavior i
 ## Notebook
 
 - The learner types into continuous pages with Markdown shortcuts. Page creation, nesting, moves and search belong in the side folder drawer, using its + and folder menus; there are no in-page child-page lists or creation controls.
-- Writing remains editable on the same page after review. Teacher marks never recolor the student's ink: the strike and replacement use red. Prefer replacements above the affected words when the actual gap is free; large text or occupied space above sends them nearby to the right. Explanations open beside the mark, without a detached correction list.
+- Ordinary writing uses Enter for one newline and wraps naturally at the page edge. No paragraph spacing is added. Headings, lists and quoted text keep their semantic editing behavior; existing saved documents and submitted review offsets are not rewritten.
+- Writing remains editable on the same page after review. Teacher marks never recolor the student's ink: the strike and replacement use red. Prefer replacements above the affected words when the actual gap is free; occupied space above sends them nearby to the right. Explanations open beside the mark, without a detached correction list.
 - Editing or deleting corrected words silently removes the affected annotations. Native Ctrl/Command+Z restores text and annotations; Ctrl/Command+Shift+Z redoes the edit. Document bindings preserve this identity across saving and reload, without reattaching annotations to identical retyped words. Immutable teacher review records remain available to the teacher API.
 - The editor's right-click context menu places Copy without corrections immediately below Copy. Copy acts on selected text when there is a selection. Normal annotated copying retains the selected current writing, active changes and associated explanations; copying without corrections contains only the current student words. There is no standalone Copy button.
 - Teacher notes are readable but not editable by the learner. This includes their hierarchy and sources; enforce permissions on the server.
@@ -18,6 +19,8 @@ The browser app is the current iteration surface. Keep desktop/mobile behavior i
 Excalidraw is the reference for a loose, minimal, paper-like feeling. The entire writing surface is paper, with a single continuous ruling layer independent of editor elements, headings, images or formatting. Do not restart ruling inside paragraphs. Keep small handwritten English/Japanese and graphite ink. Tilted folder tabs reveal My notes/Teacher's notes drawers at the left edge; Sources lives at the right. Keep controls out of the writing until hovered, focused or selected. No static formatting toolbar, Ctrl K label or block hint.
 
 Selected text opens a toolbar above the selection for bold/italic/underline, font family, color, font size and highlight. Background color means text highlight, not a new paragraph/card background. Use familiar Markdown typing shortcuts, including # + space; also honor the requested #text heading conversion on Enter. Preserve Japanese IME composition.
+
+The writing default is 16px, with every integer size from 8px to 36px selectable. Student handwriting uses Zen Kurenaido first so Latin glyphs stay clear of the native caret; Caveat remains on the folder tabs. Teacher writing uses locally bundled Klee One, separately measured for annotation placement. The font's OFL license is distributed at `/licenses/Klee-One-OFL.txt`.
 
 Remove the former Tsuzuri name and icon. No replacement logo, slogans, motivational footer, tape decoration or promotional review section. The main purpose of the screen is writing.
 

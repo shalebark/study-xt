@@ -11,7 +11,8 @@ import Placeholder from '@tiptap/extension-placeholder';
 import Image from '@tiptap/extension-image';
 import { Heading1, Heading2, List, ListOrdered, Quote, Pilcrow } from 'lucide-react';
 import { documentText, type DocNode, type Page, type ReviewTarget } from '../lib/model.ts';
-import { Highlight, TextStyle, headingPrefix } from '../lib/editor-formatting.ts';
+import { Highlight, TextStyle } from '../lib/editor-formatting.ts';
+import { handlePlainWritingEnter, prepareSlashCommand, slashQueryAtSelection } from '../lib/plain-writing.ts';
 import { AnnotationDocument, AnnotationEditing, CorrectionAnchor, CorrectionPoint, ReviewAnchor, editorBindings, seedAnnotationTransaction, type EditorBinding } from '../lib/annotation-editor.ts';
 import EditorMenus from './editor-menus';
 import CorrectionOverlay from './correction-overlay';
@@ -148,13 +149,8 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
         return false;
       },
       handleKeyDown(view, event) {
-        if (event.key !== 'Enter' || event.isComposing || view.composing || event.keyCode === 229 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
-        const { $from, empty } = view.state.selection;
-        const current = editorRef.current;
-        if (!current || !editableRef.current || !empty || $from.parent.type.name !== 'paragraph' || $from.parentOffset !== $from.parent.content.size) return false;
-        const heading = headingPrefix($from.parent.textContent);
-        if (!heading || !current.can().setHeading({ level: heading.level })) return false;
-        return current.chain().deleteRange({ from: $from.start(), to: $from.start() + heading.prefixLength }).setHeading({ level: heading.level }).splitBlock().run();
+        if (!editableRef.current) return false;
+        return handlePlainWritingEnter(view.state, event, view.dispatch, view.composing);
       },
     },
     onUpdate({ editor: current, transaction }) {
@@ -232,16 +228,13 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (!editor.isFocused || editor.view.composing || !editor.state.selection.empty) { setSlash(null); return; }
-        const { $from } = editor.state.selection;
-        if ($from.parentOffset > 40) { setSlash(null); return; }
-        const text = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
-        const match = /^\/([a-zA-Z\s]*)$/.exec(text);
-        if (!match || !['paragraph', 'heading'].includes($from.parent.type.name)) { setSlash(null); return; }
-        const coords = editor.view.coordsAtPos($from.pos);
+        const query = slashQueryAtSelection(editor.state);
+        if (!query) { setSlash(null); return; }
+        const coords = editor.view.coordsAtPos(editor.state.selection.from);
         const root = rootRef.current?.getBoundingClientRect();
         if (!root) return;
         setSlash(previous => {
-          const next = { from: $from.start(), to: $from.pos, query: match[1].toLowerCase(), left: Math.max(0, Math.min(coords.left - root.left, root.width - 240)), top: coords.bottom - root.top + 8 };
+          const next = { ...query, left: Math.max(0, Math.min(coords.left - root.left, root.width - 240)), top: coords.bottom - root.top + 8 };
           return previous && JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
         });
       });
@@ -277,7 +270,8 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
   const runSlash = useCallback((index: number) => {
     const command = filteredCommands[index];
     if (!editor || !slash || !command || editor.view.composing) return;
-    editor.chain().focus().deleteRange({ from: slash.from, to: slash.to }).run();
+    const isolate = command.name !== 'Text' || editor.state.selection.$from.parent.type.name !== 'paragraph';
+    if (!prepareSlashCommand(editor.state, slash, editor.view.dispatch, isolate)) return;
     setSlash(null);
     command.run(editor);
   }, [editor, slash, filteredCommands]);

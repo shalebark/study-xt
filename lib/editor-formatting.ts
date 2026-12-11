@@ -2,7 +2,8 @@ import { Mark, mergeAttributes } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { ReviewTarget } from './model.ts';
 
-export const FONT_SIZES = ['16px', '18px', '20px', '22px', '24px', '28px', '32px'] as const;
+export type FontSize = `${number}px`;
+export const FONT_SIZES: readonly FontSize[] = Object.freeze(Array.from({ length: 29 }, (_, index) => `${index + 8}px` as FontSize));
 export const COLOR_PALETTE = [
   { name: 'Default', text: null, highlight: null },
   { name: 'Gray', text: '#787774', highlight: '#e9e9e7' },
@@ -16,7 +17,7 @@ export const COLOR_PALETTE = [
   { name: 'Red', text: '#d44c47', highlight: '#ffe2dd' },
 ] as const;
 export const isTextColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
-export const isFontSize = (value: unknown): value is typeof FONT_SIZES[number] => typeof value === 'string' && (FONT_SIZES as readonly string[]).includes(value);
+export const isFontSize = (value: unknown): value is FontSize => typeof value === 'string' && /^(?:[89]|[12][0-9]|3[0-6])px$/.test(value);
 export const FONT_FAMILIES = [
   { value: 'handwriting', name: 'Handwriting', css: 'var(--font-writing)' },
   { value: 'serif', name: 'Serif', css: 'Georgia,"Yu Mincho",serif' },

@@ -170,3 +170,22 @@ test('same or overlapping newer target reviews still supersede terminal insertio
     assert.doesNotMatch(clipboardContents(page,true,{start:0,end:4}).text,/insert:|Old punctuation/);
   }
 });
+
+test('clipboard preserves every supported 8px–36px size and rejects injected or out-of-range styles',()=>{
+  for (let size=8;size<=36;size++) {
+    const doc=textDocument('Small writing');
+    doc.content![0].content![0].marks=[{type:'textStyle',attrs:{fontSize:`${size}px`}}];
+    assert.match(documentHtml(doc),new RegExp(`font-size:${size}px`));
+  }
+  for (const fontSize of ['7px','37px','08px','8.5px','16pt','8px;position:fixed','calc(16px)']) {
+    const doc=textDocument('Plain writing');
+    doc.content![0].content![0].marks=[{type:'textStyle',attrs:{fontSize}}];
+    assert.doesNotMatch(documentHtml(doc),/font-size:|position:fixed/);
+  }
+});
+
+test('handwriting copies use the same Zen Kurenaido-first order as the student editor',()=>{
+  const doc=textDocument('English and 日本語');
+  doc.content![0].content![0].marks=[{type:'textStyle',attrs:{fontFamily:'handwriting'}}];
+  assert.match(documentHtml(doc),/font-family:Zen Kurenaido,Caveat,cursive/);
+});
