@@ -6,7 +6,8 @@ import { graphiteGrain, pencilStroke } from '../lib/pencil-strokes.ts';
 
 const grain = graphiteGrain();
 type Stroke = { x: number; y: number; width: number; seed: number; teacher: boolean; strike: boolean };
-type Drawing = { strokes: Stroke[]; clip: { x: number; y: number; width: number; height: number } };
+type Swipe = { x:number; y:number; width:number; height:number; color:string; seed:number; angle:number };
+type Drawing = { strokes: Stroke[]; swipes: Swipe[]; clip: { x: number; y: number; width: number; height: number } };
 
 // Text ranges follow the actual font of nested runs, unlike an outer inline mark.
 function textRects(element: HTMLElement): DOMRect[] {
@@ -63,7 +64,18 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
             strokes.push({ x, y, width: rect.width, seed: index % 6, teacher, strike });
           }
         });
-        setDrawing({ strokes, clip });
+        const swipes: Swipe[] = [];
+        paper.querySelectorAll<HTMLElement>('.tiptap mark').forEach((element, index) => {
+          const color = element.style.backgroundColor;
+          if (!color) return;
+          for (const rect of textRects(element)) {
+            if (rect.width < 1 || rect.bottom < clip.y || rect.top > clip.y + clip.height) continue;
+            const seed = index % 6;
+            const angle = 1 + (seed * .4) * Math.min(1, 120 / rect.width);
+            swipes.push({ x:rect.left, y:rect.top + rect.height * .075, width:rect.width, height:rect.height * .85, color, seed, angle });
+          }
+        });
+        setDrawing({ strokes, swipes, clip });
         paper.classList.add('has-graphite-strokes');
       } catch { paper.classList.remove('has-graphite-strokes'); setDrawing(null); }
     };
@@ -95,7 +107,28 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
     };
   }, [editor]);
   if (!drawing) return null;
-  return <svg className="pencil-stroke-layer" aria-hidden="true" focusable="false">
+  return <><svg className="highlighter-swipe-layer" aria-hidden="true" focusable="false">
+    <defs>
+      <clipPath id={`${id}-highlight-clip`}><rect {...drawing.clip} /></clipPath>
+      {drawing.swipes.map((swipe, index) => {
+        const stop = Math.min(.3, 12 / swipe.width);
+        const dark = (pressure:number) => `color-mix(in srgb, ${swipe.color}, black ${pressure}%)`;
+        return <linearGradient key={index} id={`${id}-highlight-${index}`}>
+          <stop stopColor={dark([11,17,9,14,8,18][swipe.seed])} />
+          <stop offset={stop} stopColor={swipe.color} />
+          <stop offset={1-stop} stopColor={swipe.color} />
+          <stop offset="1" stopColor={dark([17,10,16,9,13,12][swipe.seed])} />
+        </linearGradient>;
+      })}
+    </defs>
+    <g clipPath={`url(#${id}-highlight-clip)`}>
+      {drawing.swipes.map((swipe,index) => {
+        const cap = Math.min([4,7,5,8,3,9][swipe.seed],swipe.width*.3);
+        const points = `${cap},0 ${swipe.width},0 ${swipe.width-cap},${swipe.height} 0,${swipe.height}`;
+        return <g key={index} transform={`translate(${swipe.x} ${swipe.y})`}><polygon data-highlighter-angle={swipe.angle} points={points} transform={`rotate(${-swipe.angle} ${swipe.width/2} ${swipe.height/2})`} fill={`url(#${id}-highlight-${index})`} /></g>;
+      })}
+    </g>
+  </svg><svg className="pencil-stroke-layer" aria-hidden="true" focusable="false">
     <defs>
       <pattern id={`${id}-grain`} width="32" height="32" patternUnits="userSpaceOnUse">
         <rect width="32" height="32" fill="white" opacity=".2" />
@@ -108,5 +141,5 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
     <g clipPath={`url(#${id}-clip)`}>
       {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-${stroke.strike ? 'strike-mask' : 'mask'})`} data-pencil-kind={stroke.teacher ? 'teacher' : stroke.strike ? 'strike' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.teacher ? '#b34e42' : '#625f54'} strokeWidth={stroke.strike ? (stroke.width < 45 ? 1.5 : 2) : (stroke.width < 45 ? 1.8 : 2.8)} strokeLinecap="round" strokeLinejoin="round" /></g>)}
     </g>
-  </svg>;
+  </svg></>;
 }
