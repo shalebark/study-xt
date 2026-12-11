@@ -65,7 +65,7 @@ function MoveDialog({ page, pages, onClose, onMove }: { page: Page; pages: Page[
   </dialog>;
 }
 
-export default function Notebook() {
+export default function Notebook({canvas=false}:{canvas?:boolean}={}) {
   const state = useNotebook();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -192,16 +192,17 @@ export default function Notebook() {
     const active = navOpen && navSection === section;
     return <button ref={section === "student" ? studentTab : teacherTab} className={`edge-tab navigation-tab ${section === "teacher" ? "teacher-tab" : "student-tab"} ${active ? "is-open" : ""}`} aria-expanded={active} aria-controls="navigation-drawer" onPointerEnter={event => { if (event.pointerType === "mouse") revealNavigation(section); }} onFocus={() => { if (!ignoreNavFocus.current) revealNavigation(section); }} onClick={() => { if (active && navPinned) closeNavigation(); else { revealNavigation(section); setNavPinned(true); if (narrow) closeSources(); } }} title={`${label} · click to keep open`}>{label}</button>;
   }
-  return <div className="notebook-app">
+  return <div className={`notebook-app${canvas ? " canvas-app" : ""}`}>
     <div className="paper-wallpaper" aria-hidden="true" />
-    <main className="writing-scroll" id="main-content" inert={narrow && (navOpen || sourcesOpen)}>
-      {initializationError ? <div className="notebook-empty"><p role="alert">{initializationError}</p><button className="text-button" onClick={() => { setInitializationError(null); initializeNotebook().catch(failure => setInitializationError(failure instanceof Error ? failure.message : "Could not open notebook.")); }}>Try again</button></div> : !state.ready ? <div className="notebook-loading" role="status"><LoaderCircle size={17} className="spinning" /><span>Opening notebook…</span></div> : page ? <article className={`notebook-paper ${readOnly ? "teacher-paper" : ""}`}>
+    <main className={`writing-scroll${canvas ? " canvas-main" : ""}`} id="main-content" inert={narrow && (navOpen || sourcesOpen)}>
+      {initializationError ? <div className="notebook-empty"><p role="alert">{initializationError}</p><button className="text-button" onClick={() => { setInitializationError(null); initializeNotebook().catch(failure => setInitializationError(failure instanceof Error ? failure.message : "Could not open notebook.")); }}>Try again</button></div> : !state.ready ? <div className="notebook-loading" role="status"><LoaderCircle size={17} className="spinning" /><span>Opening notebook…</span></div> : page ? <article className={`notebook-paper ${readOnly ? "teacher-paper" : ""} ${canvas ? "canvas-notebook" : ""}`}>
         <div className="page-title-wrap" data-pencil-variant={page.id.charCodeAt(page.id.length - 1) % 6}><span className="title-pencil-mark" aria-hidden="true">{readOnly ? pageLabel(page) : title || "Untitled"}</span>{readOnly ? <h1 className="page-title">{pageLabel(page)}</h1> : <input ref={titleInput} className="page-title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={240} onChange={event => { const value = event.target.value; setTitle(value); void updatePage(page.id, { title: value || "Untitled" }).catch(failure => notify(failure instanceof Error ? failure.message : "Could not save title.", true)); }} onBlur={() => { if (!title.trim()) setTitle("Untitled"); }} />}</div>
         {readOnly && <span className="read-only-label"><LockKeyhole size={11} />Read only</span>}
-        <PageEditor key={page.id} page={page} readOnly={!!readOnly} onChange={(content: DocNode) => { void updatePage(page.id, { content }).catch(failure => notify(failure instanceof Error ? failure.message : "Could not save writing.", true)); }} showCorrections={true} pendingReviewTargets={state.pendingReviewTargets.filter(target => target.pageId === page.id)} />
+        <PageEditor key={page.id} canvas={canvas} page={page} readOnly={!!readOnly} onChange={(content: DocNode) => { void updatePage(page.id, { content }).catch(failure => notify(failure instanceof Error ? failure.message : "Could not save writing.", true)); }} showCorrections={true} pendingReviewTargets={state.pendingReviewTargets.filter(target => target.pageId === page.id)} />
       </article> : <div className="notebook-empty"><p>No pages</p></div>}
     </main>
 
+    <a className="canvas-mode-link" href={canvas ? "/" : "/canvas"} onClick={flushEditor}>{canvas ? "Notebook view" : "Try canvas"}</a>
     <div ref={navRegion} className={`navigation-reveal ${navOpen ? "is-revealed" : ""}`} onPointerEnter={clearNavTimer} onPointerLeave={scheduleNavClose} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) scheduleNavClose(); }}>
       {navigationTab("student", "My notes")}{navigationTab("teacher", "Teacher’s notes")}
       {navOpen && <aside id="navigation-drawer" className="navigation-drawer" aria-label={navSection === "student" ? "My notes" : "Teacher’s notes"}>

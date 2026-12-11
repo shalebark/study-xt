@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { handleApi, handleMcp, allPages, runTool, hasTeacherAccess, toolsList, validateDocument, type NotebookEnv } from '../lib/server.ts';
 import { textDocument, documentText, hashDocument, validateCorrections, validateReviewTarget, type DocNode } from '../lib/model.ts';
+import { ensureCanvasDocument, flattenCanvasDocument } from '../lib/canvas.ts';
+import { activeCorrections } from '../lib/annotations.ts';
 function setup() {
   const sqlite=new DatabaseSync(':memory:');
   for (const name of ['0000_notebook.sql','0001_hierarchy.sql','0002_review_targets.sql']) sqlite.exec(readFileSync(new URL(`../drizzle/${name}`,import.meta.url),'utf8'));
@@ -204,4 +206,33 @@ test('leaf nodes cannot hide annotation references outside the binding collector
     assert.throws(()=>validateDocument({type:'doc',content:[{type:'paragraph',content:[leaf]}]}),/Leaf document nodes/);
   }
   assert.throws(()=>validateDocument({type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'plain',content:[]}]}]}),/Leaf document nodes/);
+});
+
+test('legacy reviews and annotation references survive canvas wrapping and spatial edits through the API',async()=>{
+  const {request,env}=setup();
+  const snapshot=textDocument('猫です。');
+  await request('/api/pages/canvas-page','PUT',{...payload('猫です。'),content:snapshot});
+  await request('/api/pages/canvas-page/reviews','POST',{id:'canvas-review',snapshot,sources:[],target:{start:0,end:1,quote:'猫'}});
+  const submission=(await allPages(env)).find(p=>p.id==='canvas-page')!.reviews[0];
+  await runTool(env,'review_page',{pageId:'canvas-page',reviewId:submission.id,snapshotHash:submission.snapshotHash,corrections:[{id:'word',start:0,end:1,quote:'猫',replacement:'犬',explanation:'Canvas fixture.'}]},true);
+  const canvas=ensureCanvasDocument(snapshot,{regionId:'00000000-0000-4000-8000-000000000001'});
+  canvas.attrs!.annotations={version:1,initializedReviewIds:['canvas-review:marked','canvas-review:reviewed']};
+  canvas.attrs!.canvas={version:1,rectangles:[{id:'00000000-0000-4000-8000-000000000002',x:20,row:2,width:60,heightRows:3}]};
+  canvas.content![0].attrs={...canvas.content![0].attrs,x:100,row:8,width:400};
+  canvas.content![0].content![0].content=[{type:'text',text:'猫',marks:[{type:'correctionAnchor',attrs:{reviewId:'canvas-review',correctionId:'word'}},{type:'reviewAnchor',attrs:{reviewId:'canvas-review'}}]},{type:'text',text:'です。'}];
+  assert.equal((await request('/api/pages/canvas-page','PUT',{...payload('猫です。',1),content:canvas})).status,200);
+  const stored=(await allPages(env)).find(p=>p.id==='canvas-page')!;
+  assert.equal(documentText(stored.content),'猫です。');
+  assert.equal(stored.content.content![0].attrs!.row,8);
+  assert.deepEqual(stored.content.attrs!.canvas,canvas.attrs!.canvas);
+  assert.deepEqual(stored.reviews[0].snapshot,snapshot);
+  assert.equal(stored.reviews[0].snapshotHash,submission.snapshotHash);
+  assert.deepEqual(activeCorrections(stored.content,stored.reviews).map(c=>({start:c.start,end:c.end,quote:c.quote})),[{start:0,end:1,quote:'猫'}]);
+  const flat=flattenCanvasDocument(stored.content);
+  assert.equal((await request('/api/pages/canvas-page','PUT',{...payload('猫です。',2),content:flat})).status,200);
+  const compatible=(await allPages(env)).find(p=>p.id==='canvas-page')!;
+  assert.equal(compatible.content.content!.some(node=>node.type==='canvasRegion'),false);
+  assert.deepEqual(compatible.reviews[0].snapshot,snapshot);
+  assert.equal(compatible.reviews[0].snapshotHash,submission.snapshotHash);
+  assert.deepEqual(ensureCanvasDocument(compatible.content),stored.content);
 });

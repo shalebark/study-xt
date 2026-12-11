@@ -18,11 +18,16 @@ import EditorMenus from './editor-menus';
 import WritingCaret from './writing-caret';
 import CorrectionOverlay from './correction-overlay';
 import PencilStrokeLayer from './pencil-stroke-layer';
+import CanvasSurface from './canvas-surface';
+import { CanvasRegion, CanvasDocument } from './canvas-region';
+import { ensureCanvasDocument, flattenCanvasDocument, canvasMetadata } from '../lib/canvas.ts';
+import { editorScale } from '../lib/editor-coordinates.ts';
 
 export { copyPage } from '../lib/clipboard.ts';
 
 export interface PageEditorProps {
   page: Page;
+  canvas?: boolean;
   readOnly: boolean;
   onChange: (doc: DocNode) => void;
   showCorrections: boolean;
@@ -84,7 +89,7 @@ const InkImage = Image.extend({
 
 type SlashMenu = { from: number; to: number; query: string; left: number; top: number };
 
-function EditorSession({ page, readOnly, onChange, showCorrections, pendingReviewTargets = [] }: PageEditorProps) {
+function EditorSession({ page, readOnly, onChange, showCorrections, pendingReviewTargets = [], canvas = false }: PageEditorProps) {
   const markedTargets = useMemo(() => {
     const targets = new Map<string, MarkedTarget>();
     for (const item of page.reviews) if (item.target) targets.set(item.id, { reviewId: item.id, target: item.target, snapshotText: item.snapshotText, reviewed: item.status === 'reviewed' });
@@ -92,6 +97,10 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     return [...targets.values()];
   }, [page.reviews, pendingReviewTargets]);
   const editable = !readOnly;
+  const legacyRegionId = useRef(crypto.randomUUID());
+  const canvasMode = useRef(canvas); canvasMode.current = canvas;
+  const userEdited = useRef(false);
+  const contentForView = useCallback((doc:DocNode) => canvas ? ensureCanvasDocument(doc,{regionId:legacyRegionId.current}) : doc,[canvas]);
   const callbackRef = useRef(onChange);
   callbackRef.current = onChange;
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -116,17 +125,26 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
       const serialized = JSON.stringify(doc);
       if (serialized !== lastEmittedDocument.current) {
         lastEmittedDocument.current = serialized;
-        callbackRef.current(doc);
+        const saved = canvasMode.current ? flattenCanvasDocument(doc) : doc;
+        const layout=canvasMetadata(saved);
+        // Ordinary text and teacher marks can keep their canvas placement. A
+        // structural edit in the classic view only discards obsolete grouping.
+        if (!canvasMode.current && layout?.regions && layout.regions.reduce((count,region)=>count+region.blockCount,0)!==(saved.content?.length??0)) {
+          const {regions:discarded,...shapes}=layout;
+          callbackRef.current({...saved,attrs:{...saved.attrs,canvas:shapes}});
+        } else callbackRef.current(saved);
       }
     }
   }, []);
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['https', 'http', 'mailto'] } }),
-      Placeholder.configure({ placeholder: readOnly ? '' : 'Write here…' }),
+      StarterKit.configure({ ...(canvas ? {document:false,trailingNode:false} : {}), heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['https', 'http', 'mailto'] } }),
+      Placeholder.configure({ placeholder: readOnly || canvas ? '' : 'Write here…' }),
       InkImage,
       AnnotationDocument,
+      CanvasRegion,
+      ...(canvas ? [CanvasDocument] : []),
       CorrectionAnchor,
       CorrectionPoint,
       ReviewAnchor,
@@ -136,7 +154,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
       PencilColors,
       Highlight,
     ],
-    content: page.content,
+    content: contentForView(page.content),
     editable,
     immediatelyRender: false,
     shouldRerenderOnTransaction: false,
@@ -158,6 +176,8 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     },
     onUpdate({ editor: current, transaction }) {
       if (!editableRef.current || !transaction.docChanged) return;
+      if (canvasMode.current && !userEdited.current && transaction.getMeta('annotation:seed')) return;
+      userEdited.current = true;
       dirtyEditor.current = current;
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(flush, 150);
@@ -188,15 +208,16 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     flush();
     editor.setEditable(editable, false);
     editor.view.dom.setAttribute('aria-readonly', String(!editable));
-    const desired = JSON.stringify(page.content);
+    const desiredContent = contentForView(page.content);
+    const desired = JSON.stringify(desiredContent);
     // An unrelated parent render can arrive before our deferred save. The
     // just-flushed editor is then newer than the captured page prop.
     if (!hadPendingWriting || readOnly) {
-      if (JSON.stringify(editor.getJSON()) !== desired) editor.chain().setMeta('annotation:seed', true).setMeta('addToHistory', false).setContent(page.content, { emitUpdate: false }).run();
+      if (JSON.stringify(editor.getJSON()) !== desired) editor.chain().setMeta('annotation:seed', true).setMeta('addToHistory', false).setContent(desiredContent, { emitUpdate: false }).run();
       lastEmittedDocument.current = JSON.stringify(editor.getJSON());
     }
     if (!editable) setSlash(null);
-  }, [editor, editable, page.content, readOnly, flush]);
+  }, [editor, editable, page.content, readOnly, flush, contentForView]);
 
   useEffect(() => {
     if (!editor || readOnly) return;
@@ -211,7 +232,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
       const detail = (event as CustomEvent<{ pageId?: string; content?: DocNode }>).detail;
       if (detail?.pageId && detail.pageId !== page.id) return;
       flush();
-      if (detail && editableRef.current && editorRef.current && !editorRef.current.isDestroyed) detail.content = editorRef.current.getJSON() as DocNode;
+      if (detail && editableRef.current && editorRef.current && !editorRef.current.isDestroyed) detail.content = canvasMode.current ? flattenCanvasDocument(editorRef.current.getJSON() as DocNode) : editorRef.current.getJSON() as DocNode;
     };
     window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onVisibility);
@@ -237,7 +258,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
         const root = rootRef.current?.getBoundingClientRect();
         if (!root) return;
         setSlash(previous => {
-          const next = { ...query, left: Math.max(0, Math.min(coords.left - root.left, root.width - 240)), top: coords.bottom - root.top + 8 };
+          const next = { ...query, left: Math.max(0, Math.min((coords.left - root.left)/editorScale(editor.view.dom), root.width/editorScale(editor.view.dom) - 240)), top: (coords.bottom - root.top)/editorScale(editor.view.dom) + 8 };
           return previous && JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
         });
       });
@@ -315,7 +336,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     return correction ? [{ ...correction, id: `${binding.reviewId}_${correction.id}`, from: binding.from, to: binding.type === 'correctionPoint' ? binding.from : binding.to }] : [];
   });
 
-  return <div className={`page-editor${readOnly ? ' is-readonly' : ''}`} ref={rootRef}>
+  const body = <div className={`page-editor${readOnly ? ' is-readonly' : ''}${canvas ? ' canvas-editor' : ''}`} ref={rootRef}>
     <div className="editor-surface"><EditorContent editor={editor} /></div>
     {editable && <WritingCaret editor={editor} />}
     <PencilStrokeLayer editor={editor} />
@@ -326,6 +347,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     </div>}
     <span className="sr-only" aria-live="polite">{announcement}</span>
   </div>;
+  return canvas ? <CanvasSurface editor={editor} readOnly={readOnly} pageId={page.id}>{body}</CanvasSurface> : body;
 }
 
 export const PageEditor = memo(function PageEditor(props: PageEditorProps) {

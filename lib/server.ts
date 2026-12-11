@@ -1,5 +1,6 @@
 import { documentText, emptyDocument, hashDocument, textDocument, validateCorrections, validateParent, validateReviewTarget, type Page, type Review, type Source, type DocNode, type Correction } from './model.ts';
 import { validateAnnotationReferences } from './annotations.ts';
+import { validateCanvasDocument } from './canvas.ts';
 
 export interface NotebookEnv { DB: D1Database; BUCKET: R2Bucket; TEACHER_TOKEN?: string; NOTEBOOK_LOCAL_PREVIEW?: string }
 class HttpError extends Error { status:number; details:Record<string,unknown>; constructor(status: number, message: string, details: Record<string, unknown> = {}) { super(message); this.status=status; this.details=details; } }
@@ -36,7 +37,7 @@ export function validateDocument(value: unknown): DocNode {
   function walk(value: unknown, depth: number, parentType?: string) {
     const n = object(value);
     if (++nodes > 30000 || depth > 30) fail(400, 'Document is too complex.');
-    if (typeof n.type !== 'string' || !['doc','paragraph','text','heading','bulletList','orderedList','listItem','blockquote','codeBlock','hardBreak','horizontalRule','image','correctionPoint'].includes(n.type)) fail(400, 'Unsupported document block.');
+    if (typeof n.type !== 'string' || !['doc','paragraph','text','heading','bulletList','orderedList','listItem','blockquote','codeBlock','hardBreak','horizontalRule','image','correctionPoint','canvasRegion'].includes(n.type)) fail(400, 'Unsupported document block.');
     if (n.text !== undefined && typeof n.text !== 'string') fail(400, 'Invalid document text.');
     if (['text','hardBreak','horizontalRule','image','correctionPoint'].includes(String(n.type)) && n.content !== undefined) fail(400, 'Leaf document nodes cannot contain child blocks.');
     if (n.attrs) {
@@ -77,6 +78,7 @@ export function validateDocument(value: unknown): DocNode {
     if (n.content !== undefined) { if (!Array.isArray(n.content)) fail(400, 'Invalid blocks.'); for (const child of n.content) walk(child, depth + 1,String(n.type)); }
   }
   walk(doc, 0);
+  try { validateCanvasDocument(doc as unknown as DocNode); } catch(error) { fail(400,(error as Error).message); }
   return doc as unknown as DocNode;
 }
 export function validateSources(value: unknown): Source[] {

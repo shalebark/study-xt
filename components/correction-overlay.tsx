@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 import { X } from 'lucide-react';
 import { annotationRect, layoutCorrectionAnnotations, type AnnotationPlacement, type AnnotationRect, type MeasuredAnnotation } from '../lib/correction-layout.ts';
+import { clientDOMRect, editorCoordinateFrame, localDOMRect, type EditorCoordinateFrame } from '../lib/editor-coordinates.ts';
 
 export interface AnchoredCorrection {
   id: string;
@@ -24,18 +25,20 @@ export interface CorrectionOverlayProps {
 const LABEL_SIZE = 15;
 const LABEL_LINE = 19;
 const LABEL_PADDING = 6;
-interface Origin { left: number; top: number }
-const rectFromDOM = (rect: DOMRect | DOMRectReadOnly, origin: Origin = { left: 0, top: 0 }): AnnotationRect => annotationRect(rect.left - origin.left, rect.top - origin.top, rect.width, rect.height);
-function localOrigin(host: HTMLElement): Origin {
-  const rect = host.getBoundingClientRect();
-  return { left: rect.left + host.clientLeft - host.scrollLeft, top: rect.top + host.clientTop - host.scrollTop };
-}
+const rectFromDOM = (rect: DOMRect | DOMRectReadOnly, origin?: EditorCoordinateFrame): AnnotationRect => origin ? localDOMRect(rect, origin) : annotationRect(rect.left, rect.top, rect.width, rect.height);
 
-function documentGeometry(host: HTMLElement, writingDOM: HTMLElement): { origin: Origin; bounds: AnnotationRect; writing: AnnotationRect } {
-  const origin = localOrigin(host), writing = rectFromDOM(writingDOM.getBoundingClientRect(), origin);
+function documentGeometry(host: HTMLElement, writingDOM: HTMLElement): { origin: EditorCoordinateFrame; bounds: AnnotationRect; writing: AnnotationRect } {
+  const origin = editorCoordinateFrame(host), writing = rectFromDOM(writingDOM.getBoundingClientRect(), origin);
+  const paper = writingDOM.closest<HTMLElement>('.canvas-paper');
+  if (paper) {
+    const page = rectFromDOM(paper.getBoundingClientRect(), origin);
+    const top = writing.top - LABEL_LINE - 8;
+    const bottom = Math.max(writing.bottom, writing.top + writingDOM.scrollHeight, page.bottom) + LABEL_LINE * 4;
+    return { origin, writing, bounds: annotationRect(page.left + 9, top, Math.max(10, paper.clientWidth - 18), bottom - top) };
+  }
   const scrollport = writingDOM.closest<HTMLElement>('.writing-scroll') ?? document.documentElement;
   const clipping = scrollport.getBoundingClientRect();
-  const left = clipping.left + scrollport.clientLeft - origin.left - scrollport.scrollLeft + 9;
+  const left = (clipping.left - origin.left) / origin.scale + scrollport.clientLeft - scrollport.scrollLeft + 9;
   const top = writing.top - LABEL_LINE - 8;
   const bottom = Math.max(writing.bottom, writing.top + writingDOM.scrollHeight) + LABEL_LINE * 4;
   // Horizontal page margins remain available, while vertical bounds encompass
@@ -62,7 +65,7 @@ function viewportBounds(): AnnotationRect {
   return annotationRect(left + 9, top + 9, Math.max(10, (viewport?.width ?? window.innerWidth) - 18), Math.max(10, (viewport?.height ?? window.innerHeight) - 18));
 }
 
-function occupiedInk(root: HTMLElement, origin: Origin): AnnotationRect[] {
+function occupiedInk(root: HTMLElement, origin: EditorCoordinateFrame): AnnotationRect[] {
   const occupied: AnnotationRect[] = [];
   const range = document.createRange();
   const visit = (node: Node) => {
@@ -139,8 +142,7 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
     const anchor = anchors.current.get(id), localHost = hostRef.current;
     if (button) setPopoverAnchor(rectFromDOM(button.getBoundingClientRect()));
     else if (anchor && localHost) {
-      const origin = localOrigin(localHost);
-      setPopoverAnchor(annotationRect(anchor.left + origin.left, anchor.top + origin.top, anchor.width, anchor.height));
+      setPopoverAnchor(clientDOMRect(anchor, editorCoordinateFrame(localHost)));
     } else return;
     activeIdRef.current = id;
     setActiveId(id);
@@ -172,7 +174,7 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
         const range = rangeFor(editor, correction.from, correction.to);
         let fragments = range ? Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0).map(rect => rectFromDOM(rect, origin)) : [];
         if (!fragments.length) {
-          try { const point = editor.view.coordsAtPos(Math.min(correction.from, editor.state.doc.content.size)); fragments = [annotationRect(point.left - origin.left, point.top - origin.top, 2, point.bottom - point.top)]; } catch { continue; }
+          try { const point = editor.view.coordsAtPos(Math.min(correction.from, editor.state.doc.content.size)); fragments = [localDOMRect({ left: point.left, top: point.top, width: 2 * origin.scale, height: point.bottom - point.top }, origin)]; } catch { continue; }
         }
         fragments.sort((a, b) => a.top - b.top || a.left - b.left);
         nextAnchors.set(correction.id, fragments.at(-1)!);
@@ -188,6 +190,7 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
       setPlacements(previous => placementSignature(previous) === placementSignature(next) ? previous : next);
     };
     const schedule = () => { if (!disposed && !frame.current) frame.current = requestAnimationFrame(measure); };
+    const canvasLayout = () => { closeExplanation(); schedule(); };
     scheduleRef.current = schedule;
     const transaction = ({ transaction }: { transaction: { docChanged: boolean } }) => { if (transaction.docChanged) { closeExplanation(); schedule(); } };
     const openFromWriting = (event: MouseEvent) => {
@@ -196,9 +199,13 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(dom);
+    const zoomHost = dom.closest<HTMLElement>('.canvas-paper[data-canvas-zoom]');
+    const zoom = zoomHost ? new MutationObserver(() => { closeExplanation(); schedule(); }) : null;
+    if (zoomHost) zoom?.observe(zoomHost, { attributes: true, attributeFilter: ['data-canvas-zoom'] });
     editor.on('transaction', transaction);
     dom.addEventListener('click', openFromWriting);
     window.addEventListener('resize', schedule);
+    window.addEventListener('notebook:canvas-layout', canvasLayout);
     document.fonts?.addEventListener('loadingdone', schedule);
     void document.fonts?.ready.then(schedule);
     schedule();
@@ -207,9 +214,11 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
       cancelAnimationFrame(frame.current); frame.current = 0;
       scheduleRef.current = () => {};
       resize.disconnect();
+      zoom?.disconnect();
       editor.off('transaction', transaction);
       dom.removeEventListener('click', openFromWriting);
       window.removeEventListener('resize', schedule);
+      window.removeEventListener('notebook:canvas-layout', canvasLayout);
       document.fonts?.removeEventListener('loadingdone', schedule);
     };
   }, [editor, closeExplanation, showExplanation]);

@@ -24,6 +24,12 @@ There is one editable page and no reviewed-copy switch. Opaque document bindings
 
 New ordinary writing uses one hard line break per Enter without paragraph gaps; visual wrapping does not insert stored newlines. The default is 16px and selected text supports every size from 8px to 36px. Preserve original Caveat English handwriting and Zen Kurenaido Japanese, with Klee One for teacher writing. Supported browsers use a native underline caret; unsupported browsers retain their standard native caret. Real-device caret and IME checks remain necessary before claiming identical platform behavior. Existing review snapshots retain their original text-offset convention.
 
+## Vertical canvas branch
+
+The optional `/canvas` route shares the existing page, sources, permissions, review anchors and offline queue with the original `/` notebook. Fixed-width paper extends vertically; independently placed writing wraps at its own right edge and snaps to 30px rows when moved. Layout and rectangles are stored as document metadata, with ordinary blocks retained for rollback compatibility.
+
+Desktop uses a side move grip, cursor/hand/rectangle tools, middle-button pan, zoom, overview navigation and return-to-writing. Narrow browser layouts keep these controls reachable with touch-sized buttons. This is browser parity, not a native desktop or mobile release; touch pan, Japanese IME and on-screen keyboard behavior still need physical-device testing. Existing writing, pencil marks and teacher overlays share one transformed paper coordinate frame.
+
 ## Verification before platform claims
 
 - Check a wide desktop viewport and a narrow phone viewport with no horizontal overflow, reachable correction notes and usable source controls.

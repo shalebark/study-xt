@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from 'react';
+import { editorScale } from '../lib/editor-coordinates.ts';
 import type { Editor } from '@tiptap/react';
 import { graphiteGrain, pencilStroke } from '../lib/pencil-strokes.ts';
 
@@ -43,6 +44,7 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
       if (disposed || editor.isDestroyed) return;
       try {
         const origin = root.getBoundingClientRect();
+        const scale = editorScale(root);
         const strokes: Stroke[] = [];
         const seen = new Set<string>();
         const elements = paper.querySelectorAll<HTMLElement>('.title-pencil-mark,.tiptap u,.tiptap a,.tiptap s,.tiptap del,.tiptap .correction-original');
@@ -55,14 +57,14 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
           if (!element.textContent?.trim() || getComputedStyle(element).display === 'none') return;
           for (const rect of title ? element.getClientRects() : textRects(element)) {
             if (rect.width < 1) continue;
-            const x = rect.left - origin.left;
-            const y = (strike ? rect.top + rect.height * .55 : rect.bottom - (title ? 3 : 2)) - origin.top;
+            const x = (rect.left - origin.left)/scale;
+            const y = (strike ? (rect.top + rect.height * .55 - origin.top)/scale : (rect.bottom - origin.top)/scale - (title ? 3 : 2));
             const key = `${strike}:${teacher}:${x}:${y}:${rect.width}`;
             if (seen.has(key)) continue;
             seen.add(key);
             const explicitColor = element.getAttribute('data-pencil-color');
             const color = teacher ? '#9f2923' : explicitColor && /^#[0-9a-f]{6}$/i.test(explicitColor) ? explicitColor : strike ? '#26231f' : '#625f54';
-            strokes.push({ color, x, y, width: rect.width, seed: index, teacher, strike });
+            strokes.push({ color, x, y, width: rect.width/scale, seed: index, teacher, strike });
           }
         });
         const swipes: Swipe[] = [];
@@ -72,8 +74,8 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
           for (const rect of textRects(element)) {
             if (rect.width < 1) continue;
             const seed = index % 6;
-            const angle = 1 + (seed * .4) * Math.min(1, 120 / rect.width);
-            swipes.push({ x:rect.left - origin.left, y:rect.top - origin.top + rect.height * .075, width:rect.width, height:rect.height * .85, color, seed, angle });
+            const angle = 1 + (seed * .4) * Math.min(1, 120 / (rect.width/scale));
+            swipes.push({ x:(rect.left - origin.left)/scale, y:(rect.top - origin.top + rect.height * .075)/scale, width:rect.width/scale, height:rect.height * .85/scale, color, seed, angle });
           }
         });
         setDrawing({ strokes, swipes });
@@ -93,8 +95,13 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
     window.visualViewport?.addEventListener('resize', schedule);
     document.fonts.addEventListener('loadingdone', schedule);
     void document.fonts.ready.then(() => { if (!disposed) schedule(); });
+    const world=root.closest('[data-canvas-zoom]');
+    const zoomObserver=new MutationObserver(schedule);
+    if(world)zoomObserver.observe(world,{attributes:true,attributeFilter:['data-canvas-zoom']});
+    window.addEventListener('notebook:canvas-layout',schedule);
     schedule();
     return () => {
+      zoomObserver.disconnect(); window.removeEventListener('notebook:canvas-layout',schedule);
       disposed = true; cancelAnimationFrame(frame); resize.disconnect(); mutations.disconnect();
       editor.off('transaction', transaction);
       window.removeEventListener('resize', schedule);

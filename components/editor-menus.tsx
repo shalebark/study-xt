@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 import { Bold, Italic, Underline, Strikethrough, Highlighter, Copy, Scissors, Clipboard, Check, ScanText, ChevronDown } from 'lucide-react';
 import { clipboardContents, writeClipboard } from '../lib/clipboard.ts';
@@ -46,6 +47,8 @@ function selectionAppearance(editor: Editor): Pick<SelectionState, 'active' | 'c
 }
 
 export default function EditorMenus({ editor, page, flush, allowEditing }: EditorMenusProps) {
+  const [portalHost,setPortalHost] = useState<HTMLElement|null>(null);
+  useEffect(()=>{setPortalHost(editor?.view.dom.closest<HTMLElement>('.canvas-app') ?? null);},[editor]);
   const [selection, setSelection] = useState<SelectionState | null>(null);
   const [hover, setHover] = useState<{ left: number; top: number; label: string } | null>(null);
   const selectionRef = useRef<SelectionState | null>(null);
@@ -104,8 +107,8 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     if (!editor || editor.isDestroyed) return false;
     const range = selectionRef.current;
     // Re-setting an unchanged caret clears stored marks for upcoming writing.
-    if (range && !sameEditorSelection(range, editor.state.selection)) editor.chain().focus().setTextSelection({ from: range.from, to: range.to }).run();
-    else editor.commands.focus();
+    if (range && !sameEditorSelection(range, editor.state.selection)) editor.chain().focus(undefined, {scrollIntoView:false}).setTextSelection({ from: range.from, to: range.to }).run();
+    else editor.commands.focus(undefined, {scrollIntoView:false});
     return true;
   }, [editor]);
 
@@ -139,7 +142,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       const originalSelection = { from: editor.state.selection.from, to: editor.state.selection.to };
       await writeClipboard(payload(true));
       if (editor.isDestroyed || !editor.state.doc.eq(original) || !sameEditorSelection(originalSelection, editor.state.selection)) throw new Error('The writing or selection changed before cut finished. Nothing was removed.');
-      editor.chain().focus().deleteSelection().run();
+      editor.chain().focus(undefined, {scrollIntoView:false}).deleteSelection().run();
       flush();
       setContext(null); setSelection(null); selectionRef.current = null;
     } catch (error) { notice(error instanceof Error ? error.message : 'Cut was not allowed. Nothing was removed.', true); }
@@ -163,7 +166,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       else throw new Error('Clipboard reading is unavailable.');
       if (!html && !text) throw new Error('The clipboard does not contain text.');
       if (editor.isDestroyed || !editor.state.doc.eq(original) || !sameEditorSelection(originalSelection, editor.state.selection)) throw new Error('The writing or selection changed before paste finished. Use the system Paste command.');
-      editor.chain().focus().setTextSelection(originalSelection).run();
+      editor.chain().focus(undefined, {scrollIntoView:false}).setTextSelection(originalSelection).run();
       const pasted = html ? editor.view.pasteHTML(html) : editor.view.pasteText(text);
       if (!pasted) throw new Error('This clipboard content could not be pasted.');
       flush(); setContext(null);
@@ -292,7 +295,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       }
     };
     const onWritingScroll = (event:Event) => {
-      if (event.target !== dom.closest('.writing-scroll') && event.target !== document) return;
+      if (event.target !== dom.closest('.canvas-viewport') && event.target !== dom.closest('.writing-scroll') && event.target !== document) return;
       // Floating controls dismiss; writing annotations themselves scroll natively.
       dismissedSelection.current = `${editor.state.selection.from}:${editor.state.selection.to}`;
       setHover(null); setContext(null); setSelection(null); setColorMenu(null); selectionRef.current = null;
@@ -373,7 +376,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
   }
   const active = (name: string) => selection?.active.split('|').includes(name) ?? false;
   const hasSelection = !!selectionRef.current && selectionRef.current.to > selectionRef.current.from;
-  return <>
+  const menus = <>
     {hover && !selection && !context && <div className="text-style-hint" role="tooltip" style={{ left: hover.left, top: hover.top }}>{hover.label}</div>}
     {selection && editable && !context && <div ref={formatMenu} className="selection-format-menu" role="toolbar" aria-label="Format writing" aria-orientation="horizontal" style={{ position: 'fixed', ...formatPosition }} onKeyDown={event => {
       if (event.key === 'Escape') {
@@ -428,9 +431,10 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       <button type="button" className="editor-context-item" role="menuitem" onClick={() => void copy(false)}><Copy size={15} /><span>Copy without corrections</span></button>
       <button type="button" className="editor-context-item" role="menuitem" disabled={!editable || !hasSelection} onClick={() => void cut()}><Scissors size={15} /><span>Cut</span><small className="editor-menu-shortcut">Ctrl/⌘ X</small></button>
       <button type="button" className="editor-context-item" role="menuitem" disabled={!editable} onClick={() => void paste()}><Clipboard size={15} /><span>Paste</span><small className="editor-menu-shortcut">Ctrl/⌘ V</small></button>
-      <button type="button" className="editor-context-item" role="menuitem" onClick={() => { editor?.chain().focus().selectAll().run(); setContext(null); scheduleSelection(); }}><ScanText size={15} /><span>Select all</span><small className="editor-menu-shortcut">Ctrl/⌘ A</small></button>
+      <button type="button" className="editor-context-item" role="menuitem" onClick={() => { editor?.chain().focus(undefined, {scrollIntoView:false}).selectAll().run(); setContext(null); scheduleSelection(); }}><ScanText size={15} /><span>Select all</span><small className="editor-menu-shortcut">Ctrl/⌘ A</small></button>
       <hr />
       {editable && hasSelection && <button type="button" className="editor-context-item" role="menuitem" disabled={marking} onClick={() => void mark()}><Check size={15} /><span>{marking ? 'Saving…' : 'Mark for review'}</span></button>}
     </div>}
   </>;
+  return portalHost ? createPortal(menus,portalHost) : menus;
 }

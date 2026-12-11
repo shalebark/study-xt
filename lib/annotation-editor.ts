@@ -1,9 +1,11 @@
 import { Extension, Mark, Node, mergeAttributes, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { isHistoryTransaction, redo, undo } from '@tiptap/pm/history';
+import { ReplaceAroundStep, type Step } from '@tiptap/pm/transform';
 import type { Mark as PMMark, Node as PMNode } from '@tiptap/pm/model';
 import { documentOffsetAt, editorDocumentText, positionAtDocumentOffset, resolveReviewTarget } from './editor-formatting.ts';
 import type { Review, ReviewTarget } from './model.ts';
+import { CANVAS_WIDTH, MAX_CANVAS_ROWS, MIN_REGION_WIDTH } from './canvas.ts';
 
 export const AnnotationDocument = Extension.create({
   name: 'annotationDocument',
@@ -58,6 +60,28 @@ function bindingQuotes(doc: PMNode): Map<string, string> {
   return new Map(editorBindings(doc).map(binding => [binding.key, binding.type === 'correctionPoint' ? ''
     : text.slice(documentOffsetAt(doc, binding.from), documentOffsetAt(doc, binding.to))]));
 }
+
+/** setNodeMarkup replaces a wrapper's edges, not the writing inside it. */
+function preservesWritingWithCanvasGeometry(step: Step, before: PMNode, after: PMNode): boolean {
+  if (!(step instanceof ReplaceAroundStep) || step.toJSON().structure !== true || step.gapFrom !== step.from + 1 || step.gapTo !== step.to - 1 || step.insert !== 1 || before.nodeAt(step.from)?.type.name !== 'canvasRegion') return false;
+  let changedGeometry = false;
+  const same = (a: PMNode, b: PMNode): boolean => {
+    if (a === b) return true;
+    if (a.type !== b.type || a.text !== b.text) return false;
+    if (a.type.name === 'canvasRegion') {
+      const { x, row, width } = b.attrs;
+      if (typeof x !== 'number' || !Number.isFinite(x) || typeof width !== 'number' || !Number.isFinite(width) || width < MIN_REGION_WIDTH || width > CANVAS_WIDTH || x < 0 || x + width > CANVAS_WIDTH + 0.000001 || !Number.isInteger(row) || row < 0 || row > MAX_CANVAS_ROWS) return false;
+      // hasMarkup also checks every original mark and non-geometry attribute.
+      if (!b.hasMarkup(a.type, { ...a.attrs, x, row, width }, a.marks)) return false;
+      if (a.attrs.x !== x || a.attrs.row !== row || a.attrs.width !== width) changedGeometry = true;
+    } else if (!a.sameMarkup(b)) return false;
+    if (a.content.eq(b.content)) return true;
+    if (a.childCount !== b.childCount) return false;
+    for (let index = 0; index < a.childCount; index++) if (!same(a.child(index), b.child(index))) return false;
+    return true;
+  };
+  return same(before, after) && changedGeometry;
+}
 export function annotationEditPlugin() {
   return new Plugin<Map<string, string>>({
     key: annotationEditKey,
@@ -79,6 +103,8 @@ export function annotationEditPlugin() {
       if (!edits.length && !historical) return null;
       const invalid = new Set<string>();
       for (const tr of edits) tr.steps.forEach((step, index) => {
+        const after = index + 1 < tr.docs.length ? tr.docs[index + 1] : tr.doc;
+        if (preservesWritingWithCanvasGeometry(step, tr.docs[index], after)) return;
         const bindings = editorBindings(tr.docs[index]);
         step.getMap().forEach((oldStart, oldEnd) => {
           for (const binding of bindings) {

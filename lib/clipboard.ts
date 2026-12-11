@@ -138,6 +138,9 @@ export function documentHtml(doc: DocNode, corrections: Correction[] = [], reque
     return html;
   };
   const block = (node: DocNode): string => {
+    // Spatial layout is app state. Clipboard prose retains document order and
+    // rich writing without absolute positioning or rectangle decorations.
+    if (node.type === 'canvasRegion') return (node.content ?? []).map(block).join('');
     if (['paragraph', 'heading', 'codeBlock', 'image', 'ink'].includes(node.type)) {
       if (blockCount++) offset += 2;
       const start = offset;

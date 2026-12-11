@@ -8,12 +8,13 @@ import { AnnotationDocument, CorrectionAnchor, CorrectionPoint, ReviewAnchor, an
 import { documentText, textDocument, type Review } from '../lib/model.ts';
 import { validateDocument } from '../lib/server.ts';
 import { validateAnnotationReferences } from '../lib/annotations.ts';
+import { CanvasRegion } from '../components/canvas-region.ts';
 
 const schema=getSchema([StarterKit,AnnotationDocument,CorrectionAnchor,ReviewAnchor,CorrectionPoint]);
 const marks=[{type:'correctionAnchor',attrs:{reviewId:'r',correctionId:'c'}},{type:'reviewAnchor',attrs:{reviewId:'r'}}];
 const annotatedDoc=()=>schema.nodeFromJSON({type:'doc',attrs:{annotations:{version:1,initializedReviewIds:['r:marked','r:reviewed']}},content:[{type:'paragraph',content:[{type:'text',text:'X'},{type:'text',text:'abcd',marks},{type:'text',text:'Y'}]}]});
 function session(doc=annotatedDoc()){
-  let state=EditorState.create({schema,doc,plugins:[history(),annotationEditPlugin()]});
+  let state=EditorState.create({schema:doc.type.schema,doc,plugins:[history(),annotationEditPlugin()]});
   const dispatch=(tr:Transaction)=>{state=state.applyTransaction(tr).state;};
   return {get state(){return state;},dispatch,undo:()=>undo(state,dispatch),redo:()=>redo(state,dispatch)};
 }
@@ -203,4 +204,51 @@ test('rendered correction anchors expose the same opaque identity as the annotat
   const mark=schema.marks.correctionAnchor.create({reviewId:'r',correctionId:'c'});
   const output=schema.marks.correctionAnchor.spec.toDOM!(mark,true) as [string,Record<string,string>,number];
   assert.equal(output[1]['data-correction-id'],'r_c');
+});
+
+const canvasSchema=getSchema([StarterKit,AnnotationDocument,CanvasRegion,CorrectionAnchor,ReviewAnchor,CorrectionPoint]);
+function crossRegionSession(){
+  const textMarks=[{type:'correctionAnchor',attrs:{reviewId:'r',correctionId:'c'}},{type:'reviewAnchor',attrs:{reviewId:'r'}}];
+  return session(canvasSchema.nodeFromJSON({type:'doc',attrs:{annotations:{version:1,initializedReviewIds:['r:marked','r:reviewed']},canvas:{version:1,rectangles:[]}},content:[
+    {type:'canvasRegion',attrs:{id:'00000000-0000-4000-8000-000000000001',x:0,row:0,width:400},content:[{type:'paragraph',content:[{type:'text',text:'one',marks:textMarks}]}]},
+    {type:'canvasRegion',attrs:{id:'00000000-0000-4000-8000-000000000002',x:450,row:2,width:400},content:[{type:'paragraph',content:[{type:'text',text:'two',marks:textMarks},{type:'correctionPoint',attrs:{reviewId:'r',correctionId:'point'}}]}]},
+  ]}));
+}
+
+test('moving and resizing regions preserve crossing review/correction marks and points through undo/redo',()=>{
+  const s=crossRegionSession(),original=s.state.doc,bindings=editorBindings(original);
+  assert.equal(bindings.length,3);assert.equal(documentText(original.toJSON()),'one\n\ntwo');
+  s.dispatch(closeHistory(s.state.tr).setNodeMarkup(0,undefined,{...s.state.doc.firstChild!.attrs,x:100,row:3}));
+  const moved=s.state.doc;
+  assert.deepEqual(editorBindings(moved),bindings);
+  assert.deepEqual(semanticText(moved),semanticText(original));
+  const second=s.state.doc.firstChild!.nodeSize;
+  s.dispatch(closeHistory(s.state.tr).setNodeMarkup(second,undefined,{...s.state.doc.child(1).attrs,width:300}));
+  const resized=s.state.doc;
+  assert.deepEqual(editorBindings(resized),bindings);
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(moved));
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
+  assert.equal(s.redo(),true);assert.ok(s.state.doc.eq(moved));
+  assert.equal(s.redo(),true);assert.ok(s.state.doc.eq(resized));
+  assert.deepEqual(editorBindings(s.state.doc),bindings);
+  assert.equal(documentText(s.state.doc.toJSON()),'one\n\ntwo');
+  assert.doesNotThrow(()=>validateDocument(s.state.doc.toJSON()));
+});
+
+test('a geometry step never shelters a real text edit in the same transaction',()=>{
+  const s=crossRegionSession(),original=s.state.doc;
+  const tr=s.state.tr.setNodeMarkup(0,undefined,{...s.state.doc.firstChild!.attrs,row:3});
+  tr.insertText('Z',3).setMeta('canvas:geometry',true);s.dispatch(tr);
+  assert.equal(documentText(s.state.doc.toJSON()),'oZne\n\ntwo');
+  assert.deepEqual(editorBindings(s.state.doc).map(binding=>binding.type),['correctionPoint']);
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
+  assert.equal(s.redo(),true);assert.deepEqual(editorBindings(s.state.doc).map(binding=>binding.type),['correctionPoint']);
+});
+
+test('same-text replacement is still an edit even with a forged geometry hint',()=>{
+  const s=crossRegionSession();
+  const originalMarks=s.state.doc.resolve(3).marks();
+  s.dispatch(s.state.tr.replaceWith(3,4,canvasSchema.text('n',originalMarks)).setMeta('canvas:geometry',true));
+  assert.equal(documentText(s.state.doc.toJSON()),'one\n\ntwo');
+  assert.deepEqual(editorBindings(s.state.doc).map(binding=>binding.type),['correctionPoint']);
 });

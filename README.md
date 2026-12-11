@@ -16,6 +16,16 @@ A browser-first Japanese study notebook. Write on one ruled paper surface, attac
 
 The browser is the current product surface. Typing is the focus; pen/stylus input is deferred. Handwritten fonts and ruled paper remain part of the visual style. Desktop/mobile share its data and interaction contracts; native binaries are not part of this iteration. See `docs/platform-parity.md`.
 
+## Vertical canvas experiment
+
+`/canvas` opens the separate canvas interface; `/` retains the original notebook. This experiment is on `codex/vertical-canvas-experiment`, with `codex/notebook-before-vertical-canvas` preserving the starting revision.
+
+Click unused ruled paper to start writing at that horizontal position. Enter continues beneath the same starting point. Writing wraps at the paper's right edge; drag its small side grip to move it, snapping vertically by one 30px ruled row. The corner grip changes wrapping width. Writing and shapes may overlap without pushing anything aside.
+
+The small tool strip provides cursor, hand and rectangle modes, with undo, redo and deletion. Middle mouse also pans. Zoom buttons and Ctrl/Command+wheel change the view without changing stored font sizes. The bottom-right overview navigates the vertical page; Return to writing restores the cursor and centers the last writing area. The paper has bounded width and extends down as needed. Mobile browser controls use the same document; real-device IME and touch testing remain outstanding.
+
+Canvas placement and rectangles are metadata. Stored writing remains ordinary blocks so an older notebook renderer can still read every word. Review snapshots and text offsets retain their existing meaning, and moving or resizing a writing area preserves its annotation bindings. Editing within the original notebook keeps valid placement metadata; changing its top-level block structure resets text grouping while retaining shape metadata. The next canvas visit regroups that text into one area.
+
 ## Development
 
 Requires Node >=22.13 (Node 24 recommended) and npm.
