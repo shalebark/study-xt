@@ -138,7 +138,7 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
       <clipPath id={`${id}-clip`}><rect {...drawing.clip} /></clipPath>
     </defs>
     <g clipPath={`url(#${id}-clip)`}>
-      {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-mask)`} data-pencil-kind={stroke.teacher ? 'teacher' : stroke.strike ? 'strike' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.teacher ? '#b34e42' : '#625f54'} strokeWidth={stroke.strike ? (stroke.width < 45 ? 1.5 : 2) : (stroke.width < 45 ? 1.8 : 2.8)} strokeLinecap="round" strokeLinejoin="round" /></g>)}
+      {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-mask)`} data-pencil-kind={stroke.teacher ? 'teacher' : stroke.strike ? 'strike' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.teacher ? '#b34e42' : '#625f54'} strokeWidth={stroke.strike ? (stroke.width < 45 ? .75 : 1) : (stroke.width < 45 ? .9 : 1.4)} strokeLinecap="round" strokeLinejoin="round" /></g>)}
     </g>
   </svg></>;
 }
