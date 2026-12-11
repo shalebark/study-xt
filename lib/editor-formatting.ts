@@ -3,7 +3,7 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { ReviewTarget } from './model.ts';
 
 export type FontSize = `${number}px`;
-export const FONT_SIZES: readonly FontSize[] = Object.freeze(Array.from({ length: 29 }, (_, index) => `${index + 8}px` as FontSize));
+export const FONT_SIZES: readonly FontSize[] = Object.freeze(Array.from({ length: 50 }, (_, index) => `${index + 14}px` as FontSize));
 export const COLOR_PALETTE = [
   { name: 'Default', text: null, highlight: null },
   { name: 'Gray', text: '#787774', highlight: '#e9e9e7' },
@@ -24,7 +24,15 @@ export const PENCIL_COLORS = [
   { name:'Green', text:'#448361', underline:'#5b7d58', strike:'#2c663c' },
 ] as const;
 export const isTextColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
-export const isFontSize = (value: unknown): value is FontSize => typeof value === 'string' && /^(?:[89]|[12][0-9]|3[0-6])px$/.test(value);
+export const isFontSize = (value: unknown): value is FontSize => typeof value === 'string' && /^(?:(?:[89]|[1-5][0-9]|6[0-2])(?:\.(?:25|5|75))?|63)px$/.test(value);
+/** Legacy integer sizes are reference pixels; version 2 stores native pixels. */
+export function effectiveFontSize(attrs: Record<string, unknown> | undefined): string | null {
+  const raw = attrs?.fontSize, version = attrs?.fontSizeVersion;
+  if (!isFontSize(raw) || (version !== undefined && version !== null && version !== 2)) return null;
+  const size = Number.parseFloat(raw);
+  const legacy = version !== 2 && Number.isInteger(size) && size <= 36;
+  return `${legacy ? size * 1.75 : size}px`;
+}
 export const FONT_FAMILIES = [
   { value: 'handwriting', name: 'Handwriting', css: 'var(--font-writing)' },
   { value: 'serif', name: 'Serif', css: 'Georgia,"Yu Mincho",serif' },
@@ -56,7 +64,8 @@ export const TextStyle = Mark.create({
   addAttributes() {
     return {
       color: { default: null, parseHTML: element => parsedColor(element.style.color), renderHTML: attributes => isTextColor(attributes.color) ? { style: `color:${attributes.color}` } : {} },
-      fontSize: { default: null, parseHTML: element => isFontSize(element.style.fontSize) ? element.style.fontSize : null, renderHTML: attributes => isFontSize(attributes.fontSize) ? { style: `font-size:${attributes.fontSize}` } : {} },
+      fontSize: { default: null, parseHTML: element => isFontSize(element.style.fontSize) ? element.style.fontSize : null, renderHTML: attributes => { const size=effectiveFontSize(attributes); return size ? { style: `font-size:${size}` } : {}; } },
+      fontSizeVersion: { default: null, parseHTML: element => isFontSize(element.style.fontSize) ? 2 : null, renderHTML: () => ({}) },
       fontFamily: { default: null, parseHTML: element => {
         const value = element.style.fontFamily.toLowerCase();
         if (/caveat|zen kurenaido|--font-writing/.test(value)) return 'handwriting';
@@ -192,7 +201,7 @@ export function positionAtDocumentOffset(doc: ProseMirrorNode, offset: number, e
 }
 
 export function floatingPosition(anchor: { left: number; right: number; top: number; bottom: number }, width: number, height: number, viewportWidth: number, viewportHeight: number): { left: number; top: number } {
-  const margin = 8;
+  const margin = 14;
   const left = (anchor.left + anchor.right - width) / 2;
   const above = anchor.top - height - margin;
   const top = above >= margin ? above : anchor.bottom + margin;

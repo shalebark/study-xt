@@ -56,7 +56,7 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
           for (const rect of title ? element.getClientRects() : textRects(element)) {
             if (rect.width < 1) continue;
             const x = rect.left - origin.left;
-            const y = (strike ? rect.top + rect.height * .55 : rect.bottom - (title ? 3 : 2)) - origin.top;
+            const y = (strike ? rect.top + rect.height * .55 : rect.bottom - (title ? 5.25 : 3.5)) - origin.top;
             const key = `${strike}:${teacher}:${x}:${y}:${rect.width}`;
             if (seen.has(key)) continue;
             seen.add(key);
@@ -72,7 +72,7 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
           for (const rect of textRects(element)) {
             if (rect.width < 1) continue;
             const seed = index % 6;
-            const angle = 1 + (seed * .4) * Math.min(1, 120 / rect.width);
+            const angle = 1 + (seed * .4) * Math.min(1, 210 / rect.width);
             swipes.push({ x:rect.left - origin.left, y:rect.top - origin.top + rect.height * .075, width:rect.width, height:rect.height * .85, color, seed, angle });
           }
         });
@@ -107,7 +107,7 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
   return <><svg className="highlighter-swipe-layer" aria-hidden="true" focusable="false">
     <defs>
       {drawing.swipes.map((swipe, index) => {
-        const stop = Math.min(.3, 12 / swipe.width);
+        const stop = Math.min(.3, 21 / swipe.width);
         const dark = (pressure:number) => `color-mix(in srgb, ${swipe.color}, black ${pressure}%)`;
         return <linearGradient key={index} id={`${id}-highlight-${index}`}>
           <stop stopColor={dark([11,17,9,14,8,18][swipe.seed])} />
@@ -119,22 +119,22 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
     </defs>
     <g>
       {drawing.swipes.map((swipe,index) => {
-        const cap = Math.min([4,7,5,8,3,9][swipe.seed],swipe.width*.3);
+        const cap = Math.min([7,12.25,8.75,14,5.25,15.75][swipe.seed],swipe.width*.3);
         const points = `${cap},0 ${swipe.width},0 ${swipe.width-cap},${swipe.height} 0,${swipe.height}`;
         return <g key={index} transform={`translate(${swipe.x} ${swipe.y})`}><polygon data-highlighter-angle={swipe.angle} points={points} transform={`rotate(${-swipe.angle} ${swipe.width/2} ${swipe.height/2})`} fill={`url(#${id}-highlight-${index})`} /></g>;
       })}
     </g>
   </svg><svg className="pencil-stroke-layer" aria-hidden="true" focusable="false">
     <defs>
-      <pattern id={`${id}-grain`} width="32" height="32" patternUnits="userSpaceOnUse">
-        <rect width="32" height="32" fill="white" opacity=".18" />
+      <pattern id={`${id}-grain`} width="56" height="56" patternUnits="userSpaceOnUse">
+        <rect width="56" height="56" fill="white" opacity=".18" />
         {grain.map((dot, i) => <circle key={i} cx={dot.x} cy={dot.y} r={dot.radius} fill="white" opacity={dot.opacity} />)}
       </pattern>
-      <mask id={`${id}-mask`} maskUnits="userSpaceOnUse" x="-4" y="-6" width="100%" height="12"><rect x="-4" y="-6" width="100%" height="12" fill={`url(#${id}-grain)`} /></mask>
-      <mask id={`${id}-strike-mask`} maskUnits="userSpaceOnUse" x="-4" y="-6" width="100%" height="12"><rect x="-4" y="-6" width="100%" height="12" fill="white" opacity=".72"/><rect x="-4" y="-6" width="100%" height="12" fill={`url(#${id}-grain)`} opacity=".2"/></mask>
+      <mask id={`${id}-mask`} maskUnits="userSpaceOnUse" x="-7" y="-10.5" width="100%" height="21"><rect x="-7" y="-10.5" width="100%" height="21" fill={`url(#${id}-grain)`} /></mask>
+      <mask id={`${id}-strike-mask`} maskUnits="userSpaceOnUse" x="-7" y="-10.5" width="100%" height="21"><rect x="-7" y="-10.5" width="100%" height="21" fill="white" opacity=".72"/><rect x="-7" y="-10.5" width="100%" height="21" fill={`url(#${id}-grain)`} opacity=".2"/></mask>
     </defs>
     <g>
-      {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-${stroke.strike ? 'strike-mask' : 'mask'})`} data-pencil-kind={stroke.teacher ? 'teacher' : stroke.strike ? 'strike' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.color} strokeWidth={stroke.strike ? (stroke.width < 45 ? .75 : 1) : (stroke.width < 45 ? .9 : 1.4)} strokeLinecap="round" strokeLinejoin="round" /></g>)}
+      {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-${stroke.strike ? 'strike-mask' : 'mask'})`} data-pencil-kind={stroke.teacher ? 'teacher' : stroke.strike ? 'strike' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.color} strokeWidth={stroke.strike ? (stroke.width < 78.75 ? 1.3125 : 1.75) : (stroke.width < 78.75 ? 1.575 : 2.45)} strokeLinecap="round" strokeLinejoin="round" /></g>)}
     </g>
   </svg></>;
 }

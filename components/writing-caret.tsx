@@ -20,9 +20,9 @@ export default function WritingCaret({ editor }: { editor: Editor | null }) {
         const origin = root.getBoundingClientRect();
         const location = editor.view.domAtPos(editor.state.selection.from);
         const element = location.node instanceof Element ? location.node : location.node.parentElement;
-        const size = element ? parseFloat(getComputedStyle(element).fontSize) : 16;
+        const size = element ? parseFloat(getComputedStyle(element).fontSize) : 28;
         dom.classList.add('has-writing-caret');
-        const height = Math.max(8, Math.min(rect.bottom - rect.top, size * 1.15));
+        const height = Math.max(14, Math.min(rect.bottom - rect.top, size * 1.15));
         setPoint({ left: rect.left - origin.left, top: rect.bottom - height - origin.top, height, revision: ++revision });
       } catch { hide(); }
     };

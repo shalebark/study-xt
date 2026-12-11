@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 import { X } from 'lucide-react';
-import { annotationRect, layoutCorrectionAnnotations, type AnnotationPlacement, type AnnotationRect, type MeasuredAnnotation } from '../lib/correction-layout.ts';
+import { ANNOTATION_LABEL, annotationPixels as px, annotationRect, layoutCorrectionAnnotations, type AnnotationPlacement, type AnnotationRect, type MeasuredAnnotation } from '../lib/correction-layout.ts';
 
 export interface AnchoredCorrection {
   id: string;
@@ -21,9 +21,9 @@ export interface CorrectionOverlayProps {
   corrections: AnchoredCorrection[];
 }
 
-const LABEL_SIZE = 15;
-const LABEL_LINE = 19;
-const LABEL_PADDING = 6;
+const LABEL_SIZE = ANNOTATION_LABEL.fontSize;
+const LABEL_LINE = ANNOTATION_LABEL.lineHeight;
+const LABEL_PADDING = ANNOTATION_LABEL.padding;
 interface Origin { left: number; top: number }
 const rectFromDOM = (rect: DOMRect | DOMRectReadOnly, origin: Origin = { left: 0, top: 0 }): AnnotationRect => annotationRect(rect.left - origin.left, rect.top - origin.top, rect.width, rect.height);
 function localOrigin(host: HTMLElement): Origin {
@@ -35,12 +35,12 @@ function documentGeometry(host: HTMLElement, writingDOM: HTMLElement): { origin:
   const origin = localOrigin(host), writing = rectFromDOM(writingDOM.getBoundingClientRect(), origin);
   const scrollport = writingDOM.closest<HTMLElement>('.writing-scroll') ?? document.documentElement;
   const clipping = scrollport.getBoundingClientRect();
-  const left = clipping.left + scrollport.clientLeft - origin.left - scrollport.scrollLeft + 9;
-  const top = writing.top - LABEL_LINE - 8;
+  const left = clipping.left + scrollport.clientLeft - origin.left - scrollport.scrollLeft + px(9);
+  const top = writing.top - LABEL_LINE - px(8);
   const bottom = Math.max(writing.bottom, writing.top + writingDOM.scrollHeight) + LABEL_LINE * 4;
   // Horizontal page margins remain available, while vertical bounds encompass
   // the complete writing. A viewport edge never relocates a scrolling label.
-  return { origin, writing, bounds: annotationRect(left, top, Math.max(10, scrollport.clientWidth - 18), bottom - top) };
+  return { origin, writing, bounds: annotationRect(left, top, Math.max(px(10), scrollport.clientWidth - px(18)), bottom - top) };
 }
 
 function rangeFor(editor: Editor, from: number, to: number): Range | null {
@@ -59,7 +59,7 @@ function viewportBounds(): AnnotationRect {
   const viewport = window.visualViewport;
   const left = viewport?.offsetLeft ?? 0;
   const top = viewport?.offsetTop ?? 0;
-  return annotationRect(left + 9, top + 9, Math.max(10, (viewport?.width ?? window.innerWidth) - 18), Math.max(10, (viewport?.height ?? window.innerHeight) - 18));
+  return annotationRect(left + px(9), top + px(9), Math.max(px(10), (viewport?.width ?? window.innerWidth) - px(18)), Math.max(px(10), (viewport?.height ?? window.innerHeight) - px(18)));
 }
 
 function occupiedInk(root: HTMLElement, origin: Origin): AnnotationRect[] {
@@ -172,13 +172,13 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
         const range = rangeFor(editor, correction.from, correction.to);
         let fragments = range ? Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0).map(rect => rectFromDOM(rect, origin)) : [];
         if (!fragments.length) {
-          try { const point = editor.view.coordsAtPos(Math.min(correction.from, editor.state.doc.content.size)); fragments = [annotationRect(point.left - origin.left, point.top - origin.top, 2, point.bottom - point.top)]; } catch { continue; }
+          try { const point = editor.view.coordsAtPos(Math.min(correction.from, editor.state.doc.content.size)); fragments = [annotationRect(point.left - origin.left, point.top - origin.top, px(2), point.bottom - point.top)]; } catch { continue; }
         }
         fragments.sort((a, b) => a.top - b.top || a.left - b.left);
         nextAnchors.set(correction.id, fragments.at(-1)!);
         const node = range?.startContainer;
         const element = node instanceof HTMLElement ? node : node?.parentElement ?? dom;
-        const fontSize = Number.parseFloat(getComputedStyle(element).fontSize) || 18;
+        const fontSize = Number.parseFloat(getComputedStyle(element).fontSize) || px(16);
         const text = correction.replacement || 'delete';
         const naturalWidth = Math.ceil(Math.max(...text.split('\n').map(line => context.measureText(line).width))) + LABEL_PADDING;
         measured.push({ id: correction.id, fragments, fontSize, naturalWidth, lineHeight: LABEL_LINE, heightAtWidth: width => wrappedLineCount(text, width - LABEL_PADDING, context) * LABEL_LINE });
@@ -242,9 +242,9 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
   const active = corrections.find(item => item.id === activeId);
   const activeAnchor = popoverAnchor;
   const bounds = viewportBounds();
-  const popoverWidth = Math.min(290, bounds.width);
+  const popoverWidth = Math.min(px(290), bounds.width);
   const popoverLeft = activeAnchor ? Math.max(bounds.left, Math.min(activeAnchor.left, bounds.right - popoverWidth)) : 0;
-  const popoverTop = activeAnchor ? Math.max(bounds.top, Math.min(activeAnchor.bottom + 8, bounds.bottom - 150)) : 0;
+  const popoverTop = activeAnchor ? Math.max(bounds.top, Math.min(activeAnchor.bottom + px(8), bounds.bottom - px(150))) : 0;
   return <>{createPortal(<div className="correction-overlay" data-correction-overlay="true">
     <svg className="correction-leaders" aria-hidden="true">{placements.filter(item => item.leader.length).map(item => <polyline key={item.id} points={item.leader.map(point => `${point.x},${point.y}`).join(' ')} />)}</svg>
     {placements.map(item => {
@@ -255,7 +255,7 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
     })}
   </div>, host)}
     {active && activeAnchor && popoverHost && createPortal(<div className="correction-popover-layer" data-correction-overlay="true"><div ref={explanation} className="correction-explanation" id="correction-explanation" role="dialog" aria-label="Teacher explanation" style={{ left: popoverLeft, top: popoverTop, width: popoverWidth, maxHeight: bounds.bottom - popoverTop }}>
-      <button className="correction-explanation-close" type="button" aria-label="Close teacher explanation" onClick={() => { closeExplanation(); labelButtons.current.get(active.id)?.focus(); }}><X size={14} /></button>
+      <button className="correction-explanation-close" type="button" aria-label="Close teacher explanation" onClick={() => { closeExplanation(); labelButtons.current.get(active.id)?.focus(); }}><X size={px(14)} /></button>
       {active.category && <span className="correction-category">{active.category}</span>}
       <p className="correction-explanation-replacement">{active.replacement || 'Delete this text'}</p>
       <p>{active.explanation}</p>

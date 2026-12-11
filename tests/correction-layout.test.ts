@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { annotationRect as rect, layoutCorrectionAnnotations, type AnnotationRect, type MeasuredAnnotation } from '../lib/correction-layout.ts';
+import { ANNOTATION_LABEL, annotationPixels as px, annotationRect, layoutCorrectionAnnotations, type AnnotationRect, type MeasuredAnnotation } from '../lib/correction-layout.ts';
 
+const rect=(left:number,top:number,width:number,height:number)=>annotationRect(px(left),px(top),px(width),px(height));
 const bounds = rect(0, 0, 500, 400);
 const writing = rect(50, 40, 350, 300);
-const measured = (id: string, anchor: AnnotationRect, naturalWidth = 55, fontSize = 18): MeasuredAnnotation => ({ id, fragments: [anchor], fontSize, naturalWidth, lineHeight: 17, heightAtWidth: width => Math.ceil(naturalWidth / Math.max(1, width)) * 17 });
+const measured = (id: string, anchor: AnnotationRect, naturalWidth = 55, fontSize = 18): MeasuredAnnotation => ({ id, fragments: [anchor], fontSize:px(fontSize), naturalWidth:px(naturalWidth), lineHeight:px(17), heightAtWidth: width => Math.ceil(px(naturalWidth) / Math.max(1, width)) * px(17) });
 const overlaps = (a: AnnotationRect, b: AnnotationRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
 test('uses the free gap above ordinary writing', () => {
@@ -49,7 +50,7 @@ test('a continuation after a correction is not covered by a replacement', () => 
   assert.equal(label.placement, 'right');
   assert.ok(!overlaps(label.rect, continuation));
   assert.ok(label.rect.left > continuation.right);
-  assert.ok(Math.abs(label.rect.top - anchor.top) < 2);
+  assert.ok(Math.abs(label.rect.top - anchor.top) < px(2));
 });
 
 test('a right-margin review check does not push writing far past the sentence', () => {
@@ -59,7 +60,7 @@ test('a right-margin review check does not push writing far past the sentence', 
   const check: AnnotationRect = { ...rect(460, 100, 16, 20), kind: 'decoration' };
   const [label] = layoutCorrectionAnnotations([measured('a', anchor, 65)], [anchor, headingAbove, continuation, check], bounds, writing);
   assert.ok(label.rect.left > continuation.right && label.rect.right < check.left);
-  assert.ok(Math.abs(label.rect.top - anchor.top) < 2);
+  assert.ok(Math.abs(label.rect.top - anchor.top) < px(2));
 });
 
 test('nearby teacher labels do not collide with each other', () => {
@@ -76,8 +77,8 @@ test('a narrow right-hand space wraps replacement writing without covering ink',
   const previousLine = rect(0, 78, 330, 18);
   const [label] = layoutCorrectionAnnotations([measured('long', anchor, 200, 28)], [anchor, previousLine], narrowBounds, rect(20, 40, 260, 300));
   assert.equal(label.placement, 'right');
-  assert.ok(label.rect.width < 200);
-  assert.ok(label.rect.height > 17);
+  assert.ok(label.rect.width < px(200));
+  assert.ok(label.rect.height > px(17));
   assert.ok(label.rect.right <= narrowBounds.right);
   assert.ok(!overlaps(label.rect, anchor));
 });
@@ -104,17 +105,37 @@ test('document-sized layout keeps teacher labels for passages far outside the vi
   const first=rect(80,1800,90,18),last=rect(80,5400,90,18);
   const labels=layoutCorrectionAnnotations([measured('first',first),measured('last',last)],[first,last],rect(-100,-27,900,6000),rect(0,0,700,5900));
   assert.equal(labels.length,2);
-  assert.ok(labels.find(label=>label.id==='first')!.rect.top>1700);
-  assert.ok(labels.find(label=>label.id==='last')!.rect.top>5300);
+  assert.ok(labels.find(label=>label.id==='first')!.rect.top>px(1700));
+  assert.ok(labels.find(label=>label.id==='last')!.rect.top>px(5300));
 });
 
 test('moving the complete document coordinate frame preserves placements and leader geometry',()=>{
   const anchor=rect(100,1800,45,18),above=rect(70,1778,250,18),continuation=rect(146,1800,130,18);
-  const documentBounds=rect(0,-27,500,6000),documentWriting=rect(50,0,350,5900),shift=-1450;
-  const translated=(value:AnnotationRect)=>rect(value.left,value.top+shift,value.width,value.height);
+  const documentBounds=rect(0,-27,500,6000),documentWriting=rect(50,0,350,5900),shift=px(-1450);
+  const translated=(value:AnnotationRect)=>annotationRect(value.left,value.top+shift,value.width,value.height);
   const [before]=layoutCorrectionAnnotations([measured('a',anchor)],[anchor,above,continuation],documentBounds,documentWriting);
   const [after]=layoutCorrectionAnnotations([measured('a',translated(anchor))],[anchor,above,continuation].map(translated),translated(documentBounds),translated(documentWriting));
   assert.equal(after.placement,before.placement);assert.equal(after.compact,before.compact);
   assert.deepEqual(after.rect,translated(before.rect));
   assert.deepEqual(after.leader,before.leader.map(point=>({...point,y:point.y+shift})));
+});
+
+test('native enlarged teacher labels use their larger line height and clearance without transforming coordinates',()=>{
+  const anchor=annotationRect(100,200,90,28);
+  const item:MeasuredAnnotation={id:'native',fragments:[anchor],fontSize:ANNOTATION_LABEL.fontSize,naturalWidth:160,lineHeight:ANNOTATION_LABEL.lineHeight,heightAtWidth:()=>ANNOTATION_LABEL.lineHeight};
+  const [label]=layoutCorrectionAnnotations([item],[anchor],annotationRect(0,0,1000,800),annotationRect(60,0,800,750));
+  assert.equal(item.fontSize,26.25);
+  assert.equal(label.rect.width,160,'DOM-measured widths are already native pixels and must not be scaled twice.');
+  assert.equal(label.rect.height,33.25);
+  assert.equal(anchor.top-label.rect.bottom,3.5);
+});
+
+test('long native teacher replacements wrap at the proportionally enlarged right-side cap',()=>{
+  const anchor=annotationRect(100,200,90,28),naturalWidth=500;
+  const item:MeasuredAnnotation={id:'native-long',fragments:[anchor],fontSize:ANNOTATION_LABEL.fontSize,naturalWidth,lineHeight:ANNOTATION_LABEL.lineHeight,heightAtWidth:width=>Math.ceil(naturalWidth/width)*ANNOTATION_LABEL.lineHeight};
+  const [label]=layoutCorrectionAnnotations([item],[anchor],annotationRect(0,0,1200,800),annotationRect(60,0,1000,750));
+  assert.equal(label.placement,'right');
+  assert.equal(label.rect.width,385);
+  assert.equal(label.rect.height,66.5);
+  assert.ok(!overlaps(label.rect,anchor));
 });

@@ -135,8 +135,9 @@ test('selected text styles accept only bounded font sizes and literal hex colors
   assert.doesNotThrow(()=>validateDocument(styled('textStyle',{color:'#aabbCC',fontSize:'22px'})));
   assert.doesNotThrow(()=>validateDocument(styled('textStyle',{color:null,fontSize:null})));
   assert.doesNotThrow(()=>validateDocument(styled('highlight',{color:'#ffe8a1'})));
-  for (const attrs of [{color:'red'},{color:'url(https://evil.test)'},{color:'#abc'},{fontSize:'100px'},{fontSize:'22px;position:fixed'},{fontSize:'7px'},{fontSize:'37px'},{fontSize:'08px'},{fontSize:'8.5px'},{style:'background:red'}]) assert.throws(()=>validateDocument(styled('textStyle',attrs)));
-  for (let size=8;size<=36;size++) assert.doesNotThrow(()=>validateDocument(styled('textStyle',{fontSize:`${size}px`})));
+  for (const attrs of [{color:'red'},{color:'url(https://evil.test)'},{color:'#abc'},{fontSize:'100px'},{fontSize:'22px;position:fixed'},{fontSize:'7px'},{fontSize:'64px'},{fontSize:'63.25px'},{fontSize:'08px'},{fontSize:'8.3px'},{fontSizeVersion:1},{fontSizeVersion:'2'},{fontSizeVersion:3},{style:'background:red'}]) assert.throws(()=>validateDocument(styled('textStyle',attrs)));
+  for (let quarter=32;quarter<=252;quarter++) assert.doesNotThrow(()=>validateDocument(styled('textStyle',{fontSize:`${quarter/4}px`,fontSizeVersion:2})));
+  assert.doesNotThrow(()=>validateDocument(styled('textStyle',{fontSize:'16px',fontSizeVersion:null})));
   assert.throws(()=>validateDocument(styled('highlight',{color:'#ffe8a1',fontSize:'22px'})));
   for (const fontFamily of ['handwriting','serif','sans',null]) assert.doesNotThrow(()=>validateDocument(styled('textStyle',{fontFamily})));
   for (const fontFamily of ['Comic Sans','serif;position:fixed','url(https://evil.test)','']) assert.throws(()=>validateDocument(styled('textStyle',{fontFamily})));
@@ -204,4 +205,21 @@ test('leaf nodes cannot hide annotation references outside the binding collector
     assert.throws(()=>validateDocument({type:'doc',content:[{type:'paragraph',content:[leaf]}]}),/Leaf document nodes/);
   }
   assert.throws(()=>validateDocument({type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'plain',content:[]}]}]}),/Leaf document nodes/);
+});
+
+test('font rendering versions persist without rewriting legacy writing or immutable snapshots',async()=>{
+  const {request,env}=setup();
+  const legacy=textDocument('Legacy sized writing.');legacy.content![0].content![0].marks=[{type:'textStyle',attrs:{fontSize:'16px'}}];
+  const before=JSON.stringify(legacy);
+  assert.equal((await request('/api/pages/sizes','PUT',{...payload('Legacy sized writing.'),content:legacy})).status,200);
+  assert.equal((await request('/api/pages/sizes/reviews','POST',{id:'legacy-size-review',snapshot:legacy,sources:[]})).status,200);
+  const stored=(await allPages(env)).find(p=>p.id==='sizes')!;
+  assert.equal(JSON.stringify(stored.content),before);
+  assert.equal(JSON.stringify(stored.reviews[0].snapshot),before);
+  const native=structuredClone(legacy);native.content![0].content![0].marks![0].attrs={fontSize:'28px',fontSizeVersion:2};
+  assert.equal((await request('/api/pages/sizes','PUT',{...payload('Legacy sized writing.',1),content:native})).status,200);
+  const updated=(await allPages(env)).find(p=>p.id==='sizes')!;
+  assert.deepEqual(updated.content.content![0].content![0].marks![0].attrs,{fontSize:'28px',fontSizeVersion:2});
+  assert.equal(JSON.stringify(updated.reviews[0].snapshot),before);
+  assert.equal(JSON.stringify(legacy),before);
 });

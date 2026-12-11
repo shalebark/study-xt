@@ -237,7 +237,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
         const root = rootRef.current?.getBoundingClientRect();
         if (!root) return;
         setSlash(previous => {
-          const next = { ...query, left: Math.max(0, Math.min(coords.left - root.left, root.width - 240)), top: coords.bottom - root.top + 8 };
+          const next = { ...query, left: Math.max(0, Math.min(coords.left - root.left, root.width - 420)), top: coords.bottom - root.top + 14 };
           return previous && JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
         });
       });
@@ -322,7 +322,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     {showCorrections && <CorrectionOverlay editor={editor} corrections={corrections} />}
     <EditorMenus editor={editor} page={page} flush={flush} allowEditing={editable} />
     {slash && editable && filteredCommands.length > 0 && <div className="slash-menu" id={`slash-menu-${page.id}`} role="listbox" aria-label="Insert text" style={{ left: slash.left, top: slash.top }}>
-      {filteredCommands.map((command, index) => <button type="button" role="option" id={`slash-command-${page.id}-${index}`} aria-selected={index === slashIndex} key={command.name} onMouseDown={event => event.preventDefault()} onClick={() => runSlash(index)}><command.icon size={18} /><span>{command.name}<small>{command.hint}</small></span></button>)}
+      {filteredCommands.map((command, index) => <button type="button" role="option" id={`slash-command-${page.id}-${index}`} aria-selected={index === slashIndex} key={command.name} onMouseDown={event => event.preventDefault()} onClick={() => runSlash(index)}><command.icon size={31.5} /><span>{command.name}<small>{command.hint}</small></span></button>)}
     </div>}
     <span className="sr-only" aria-live="polite">{announcement}</span>
   </div>;

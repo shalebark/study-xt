@@ -23,13 +23,13 @@ test('strokes use one continuous I, C or S gesture without repeated wobble', () 
 
 test('short curved gestures stay calmer than long ones', () => {
   const controls = (path:string) => [...path.matchAll(/Q[\d.]+,(-?[\d.]+)/g)].map(m=>Math.abs(Number(m[1])));
-  assert.ok(Math.max(...controls(pencilStroke(30,2))) < .5);
+  assert.ok(Math.max(...controls(pencilStroke(52.5,2))) < .9);
   assert.ok(Math.max(...controls(pencilStroke(400,2))) > 4);
 });
 
 test('fine grain is stable, evenly distributed and low contrast', () => {
   const grain = graphiteGrain();
   assert.deepEqual(grain, graphiteGrain());
-  assert.equal(new Set(grain.map(dot => `${Math.floor(dot.x/1.6)}:${Math.floor(dot.y/1.6)}`)).size,400);
-  assert.ok(grain.every(dot=>dot.radius>=.22 && dot.radius<=.4 && dot.opacity>=.18 && dot.opacity<=.38));
+  assert.equal(new Set(grain.map(dot => `${Math.floor(dot.x/2.8)}:${Math.floor(dot.y/2.8)}`)).size,400);
+  assert.ok(grain.every(dot=>dot.radius>=.385 && dot.radius<=.7 && dot.opacity>=.18 && dot.opacity<=.38));
 });
