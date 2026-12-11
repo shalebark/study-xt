@@ -16,7 +16,7 @@ The browser app is the current iteration surface. Keep desktop/mobile behavior i
 
 ## Visual direction
 
-Keep only the tips of the side sticky tabs visible at rest. Approaching their edge region slides them into view with a short transform animation; keyboard focus and pinned drawers also reveal them. Respect reduced-motion preferences. Remove the vertical red paper margin, underline H1 text, and use the current slanted vertical text caret experiment.
+Keep only the tips of the side sticky tabs visible at rest. Approaching their edge region slides them into view with a short transform animation; keyboard focus and pinned drawers also reveal them. Respect reduced-motion preferences. Remove the vertical red paper margin, underline the page title, and use the current slanted vertical text caret experiment.
 
 Excalidraw is the reference for a loose, minimal, paper-like feeling. The entire writing surface is paper, with a single continuous ruling layer independent of editor elements, headings, images or formatting. Do not restart ruling inside paragraphs. Keep small handwritten English/Japanese and graphite ink. Tilted folder tabs reveal My notes/Teacher's notes drawers at the left edge; Sources lives at the right. Keep controls out of the writing until hovered, focused or selected. No static formatting toolbar, Ctrl K label or block hint.
 
@@ -37,3 +37,5 @@ The interaction research uses Notion's official [writing/editing guide](https://
 Formatting opens at a plain text cursor as well as a selected passage. The font controls show the resolved current size rather than an unspecified Size label. With no formatting bar open, hovering over writing shows a small non-interactive font-family and size label without changing the cursor or text.
 
 The softer stationery pass uses pale, lightly feathered horizontal rules, faint paper grain, graphite-weight icon strokes and heading underlines, softly shaded sticky tabs, and loose-paper menus with quiet borders and diffuse shadows. Preserve body-text clarity, fixed ruling, font metrics, annotation placement and the accepted slanted caret. Avoid text-distorting filters or animated grain.
+
+Pencil marks use six static SVG stroke/rub variations selected by block and mark order, with a stable title variant per page. Underlines are layered uneven graphite strokes; highlights retain stored colors with rubbed pigment and ragged edges. The page title gets the automatic pencil underline; H1 text does not. Keep all glyphs, metrics, selection semantics and clipboard formatting unchanged. Fragment backgrounds clone across wrapped lines, and the decorative title mirror is hidden from assistive technology.
