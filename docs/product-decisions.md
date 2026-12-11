@@ -16,13 +16,13 @@ The browser app is the current iteration surface. Keep desktop/mobile behavior i
 
 ## Visual direction
 
-Keep only the tips of the side sticky tabs visible at rest. Approaching their edge region slides them into view with a short transform animation; keyboard focus and pinned drawers also reveal them. Respect reduced-motion preferences. Remove the vertical red paper margin, underline H1 text, and retain the standard native vertical text caret.
+Keep only the tips of the side sticky tabs visible at rest. Approaching their edge region slides them into view with a short transform animation; keyboard focus and pinned drawers also reveal them. Respect reduced-motion preferences. Remove the vertical red paper margin, underline H1 text, and use the current slanted vertical text caret experiment.
 
 Excalidraw is the reference for a loose, minimal, paper-like feeling. The entire writing surface is paper, with a single continuous ruling layer independent of editor elements, headings, images or formatting. Do not restart ruling inside paragraphs. Keep small handwritten English/Japanese and graphite ink. Tilted folder tabs reveal My notes/Teacher's notes drawers at the left edge; Sources lives at the right. Keep controls out of the writing until hovered, focused or selected. No static formatting toolbar, Ctrl K label or block hint.
 
 Selected text opens a toolbar above the selection for bold/italic/underline, font family, color, font size and highlight. Background color means text highlight, not a new paragraph/card background. Use familiar Markdown typing shortcuts, including # + space; also honor the requested #text heading conversion on Enter. Preserve Japanese IME composition.
 
-The writing default is 16px, with every integer size from 8px to 36px selectable. Preserve the original Caveat English letterforms and spacing, with Zen Kurenaido covering Japanese. Use the standard native vertical caret. Accept its overlap with slanted English handwriting; preserve the handwriting font and spacing. Teacher writing uses locally bundled Klee One, separately measured for annotation placement. Its OFL license is distributed at `/licenses/Klee-One-OFL.txt`.
+The writing default is 16px, with every integer size from 8px to 36px selectable. Preserve the original Caveat English letterforms and spacing, with Zen Kurenaido covering Japanese. Try a vertical caret leaning 12 degrees right to suit the English handwriting. Measure its position and height from the current text insertion point, without changing fonts or spacing. Restore the native caret during IME composition and whenever the measured caret is unavailable; hide the custom caret for selections and unfocused writing. Teacher writing uses locally bundled Klee One, separately measured for annotation placement. Its OFL license is distributed at `/licenses/Klee-One-OFL.txt`.
 
 Remove the former Tsuzuri name and icon. No replacement logo, slogans, motivational footer, tape decoration or promotional review section. The main purpose of the screen is writing.
 

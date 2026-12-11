@@ -15,6 +15,7 @@ import { Highlight, TextStyle } from '../lib/editor-formatting.ts';
 import { handlePlainWritingEnter, prepareSlashCommand, slashQueryAtSelection } from '../lib/plain-writing.ts';
 import { AnnotationDocument, AnnotationEditing, CorrectionAnchor, CorrectionPoint, ReviewAnchor, editorBindings, seedAnnotationTransaction, type EditorBinding } from '../lib/annotation-editor.ts';
 import EditorMenus from './editor-menus';
+import WritingCaret from './writing-caret';
 import CorrectionOverlay from './correction-overlay';
 
 export { copyPage } from '../lib/clipboard.ts';
@@ -314,6 +315,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
 
   return <div className={`page-editor${readOnly ? ' is-readonly' : ''}`} ref={rootRef}>
     <div className="editor-surface"><EditorContent editor={editor} /></div>
+    {editable && <WritingCaret editor={editor} />}
     {showCorrections && <CorrectionOverlay editor={editor} corrections={corrections} />}
     <EditorMenus editor={editor} page={page} flush={flush} allowEditing={editable} />
     {slash && editable && filteredCommands.length > 0 && <div className="slash-menu" id={`slash-menu-${page.id}`} role="listbox" aria-label="Insert text" style={{ left: slash.left, top: slash.top }}>
