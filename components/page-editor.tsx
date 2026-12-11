@@ -11,7 +11,7 @@ import Placeholder from '@tiptap/extension-placeholder';
 import Image from '@tiptap/extension-image';
 import { Heading1, Heading2, List, ListOrdered, Quote, Pilcrow } from 'lucide-react';
 import { documentText, type DocNode, type Page, type ReviewTarget } from '../lib/model.ts';
-import { Highlight, TextStyle } from '../lib/editor-formatting.ts';
+import { Highlight, TextStyle, PencilColors } from '../lib/editor-formatting.ts';
 import { handlePlainWritingEnter, prepareSlashCommand, slashQueryAtSelection } from '../lib/plain-writing.ts';
 import { AnnotationDocument, AnnotationEditing, CorrectionAnchor, CorrectionPoint, ReviewAnchor, editorBindings, seedAnnotationTransaction, type EditorBinding } from '../lib/annotation-editor.ts';
 import EditorMenus from './editor-menus';
@@ -133,6 +133,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
       AnnotationEditing,
       ReviewChecks,
       TextStyle,
+      PencilColors,
       Highlight,
     ],
     content: page.content,

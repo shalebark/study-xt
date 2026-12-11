@@ -142,6 +142,31 @@ test('selected text styles accept only bounded font sizes and literal hex colors
   for (const fontFamily of ['Comic Sans','serif;position:fixed','url(https://evil.test)','']) assert.throws(()=>validateDocument(styled('textStyle',{fontFamily})));
 });
 
+test('student decoration colors persist independently and invalid line-style attrs are rejected',async()=>{
+  const {request}=setup();
+  const content={type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'color sample',marks:[
+    {type:'textStyle',attrs:{color:'#26231f'}},
+    {type:'underline',attrs:{color:'#9f2923'}},
+    {type:'strike',attrs:{color:'#337ea9'}},
+  ]}]}]};
+  const body={...payload('unused'),content};
+  assert.equal((await request('/api/pages/decoration-colors','PUT',body)).status,200);
+  let notebook=await (await request('/api/notebook')).json() as {pages:{id:string;content:DocNode}[]};
+  assert.deepEqual(notebook.pages.find(page=>page.id==='decoration-colors')!.content,content);
+  const changed=structuredClone(content);changed.content[0].content[0].marks[1].attrs.color='#448361';
+  assert.equal((await request('/api/pages/decoration-colors','PUT',{...body,baseRevision:1,content:changed})).status,200);
+  notebook=await (await request('/api/notebook')).json() as {pages:{id:string;content:DocNode}[]};
+  const marks=notebook.pages.find(page=>page.id==='decoration-colors')!.content.content![0].content![0].marks!;
+  assert.equal(marks.find(mark=>mark.type==='textStyle')!.attrs!.color,'#26231f');
+  assert.equal(marks.find(mark=>mark.type==='underline')!.attrs!.color,'#448361');
+  assert.equal(marks.find(mark=>mark.type==='strike')!.attrs!.color,'#337ea9');
+  for(const type of ['underline','strike']){
+    const doc=(attrs:Record<string,unknown>)=>({type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'x',marks:[{type,attrs}]}]}]});
+    assert.doesNotThrow(()=>validateDocument(doc({color:null})));
+    for(const attrs of [{color:'red'},{color:'#abc'},{color:'url(https://evil.test)'},{color:'#ff0000;position:fixed'},{color:'#ff0000',fontSize:'20px'},{color:'#ff0000',style:'color:blue'}])assert.throws(()=>validateDocument(doc(attrs)));
+  }
+});
+
 test('persisted correction marks and point atoms require real immutable teacher references; removal and undo round-trip',async()=>{
   const {request,env}=setup();
   await request('/api/pages/anchored','PUT',payload('cat'));

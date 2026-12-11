@@ -5,7 +5,7 @@ import type { Editor } from '@tiptap/react';
 import { graphiteGrain, pencilStroke } from '../lib/pencil-strokes.ts';
 
 const grain = graphiteGrain();
-type Stroke = { x: number; y: number; width: number; seed: number; teacher: boolean; strike: boolean };
+type Stroke = { color:string; x: number; y: number; width: number; seed: number; teacher: boolean; strike: boolean };
 type Swipe = { x:number; y:number; width:number; height:number; color:string; seed:number; angle:number };
 type Drawing = { strokes: Stroke[]; swipes: Swipe[]; clip: { x: number; y: number; width: number; height: number } };
 
@@ -61,7 +61,9 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
             const key = `${strike}:${teacher}:${x}:${y}:${rect.width}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            strokes.push({ x, y, width: rect.width, seed: index, teacher, strike });
+            const explicitColor = element.getAttribute('data-pencil-color');
+            const color = teacher ? '#9f2923' : explicitColor && /^#[0-9a-f]{6}$/i.test(explicitColor) ? explicitColor : strike ? '#26231f' : '#625f54';
+            strokes.push({ color, x, y, width: rect.width, seed: index, teacher, strike });
           }
         });
         const swipes: Swipe[] = [];
@@ -135,10 +137,11 @@ export default function PencilStrokeLayer({ editor }: { editor: Editor | null })
         {grain.map((dot, i) => <circle key={i} cx={dot.x} cy={dot.y} r={dot.radius} fill="white" opacity={dot.opacity} />)}
       </pattern>
       <mask id={`${id}-mask`} maskUnits="userSpaceOnUse" x="-4" y="-6" width="100%" height="12"><rect x="-4" y="-6" width="100%" height="12" fill={`url(#${id}-grain)`} /></mask>
+      <mask id={`${id}-strike-mask`} maskUnits="userSpaceOnUse" x="-4" y="-6" width="100%" height="12"><rect x="-4" y="-6" width="100%" height="12" fill="white" opacity=".72"/><rect x="-4" y="-6" width="100%" height="12" fill={`url(#${id}-grain)`} opacity=".2"/></mask>
       <clipPath id={`${id}-clip`}><rect {...drawing.clip} /></clipPath>
     </defs>
     <g clipPath={`url(#${id}-clip)`}>
-      {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-mask)`} data-pencil-kind={stroke.teacher ? 'teacher' : stroke.strike ? 'strike' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.teacher ? '#b34e42' : '#625f54'} strokeWidth={stroke.strike ? (stroke.width < 45 ? .75 : 1) : (stroke.width < 45 ? .9 : 1.4)} strokeLinecap="round" strokeLinejoin="round" /></g>)}
+      {drawing.strokes.map((stroke, index) => <g key={index} transform={`translate(${stroke.x} ${stroke.y})`}><path mask={`url(#${id}-${stroke.strike ? 'strike-mask' : 'mask'})`} data-pencil-kind={stroke.teacher ? 'teacher' : stroke.strike ? 'strike' : 'graphite'} d={pencilStroke(stroke.width, stroke.seed)} fill="none" stroke={stroke.color} strokeWidth={stroke.strike ? (stroke.width < 45 ? .75 : 1) : (stroke.width < 45 ? .9 : 1.4)} strokeLinecap="round" strokeLinejoin="round" /></g>)}
     </g>
   </svg></>;
 }

@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { clipboardContents, documentHtml, latestCompletedReview, combinedCompletedReview } from '../lib/clipboard.ts';
 import { documentText, textDocument, type Correction, type Page } from '../lib/model.ts';
+import { getSchema } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import { PencilColors, TextStyle } from '../lib/editor-formatting.ts';
 
 function reviewedPage(text: string, corrections: Correction[]): Page {
   const content = textDocument(text);
@@ -168,6 +171,69 @@ test('same or overlapping newer target reviews still supersede terminal insertio
     page.reviews.push({...original,id:'newer',submittedAt:2,target,corrections:[],summary:'Newer review.'});
     assert.deepEqual(combinedCompletedReview(page)!.corrections,[]);
     assert.doesNotMatch(clipboardContents(page,true,{start:0,end:4}).text,/insert:|Old punctuation/);
+  }
+});
+
+test('selected underline and strike colors stay independent from text and highlight colors',()=>{
+  const page=reviewedPage('keep ABC tail',[]);page.reviews=[];
+  page.content.content![0].content![0].marks=[
+    {type:'textStyle',attrs:{color:'#223344'}},
+    {type:'underline',attrs:{color:'#d44c47'}},
+    {type:'strike',attrs:{color:'#337ea9'}},
+    {type:'highlight',attrs:{color:'#fdecc8'}},
+  ];
+  const copied=clipboardContents(page,false,{start:5,end:8});
+  assert.equal(copied.text,'ABC');
+  assert.match(copied.html,/<span style="color:#223344">ABC<\/span>/);
+  assert.match(copied.html,/<u style="text-decoration-color:#d44c47">/);
+  assert.match(copied.html,/<s style="text-decoration-color:#337ea9">/);
+  assert.match(copied.html,/<mark style="background-color:#fdecc8;color:inherit">/);
+  assert.doesNotMatch(copied.html,/keep|tail|Teacher/);
+  assert.doesNotMatch(copied.html,/<[us] style="color:/);
+});
+
+test('unsafe or absent underline and strike color attrs never become clipboard CSS',()=>{
+  for(const color of [undefined,null,'red','#abc','rgb(255,0,0)','url(https://evil.test)','#ff0000;position:fixed','" onclick="bad()']){
+    const doc=textDocument('safe');
+    doc.content![0].content![0].marks=[{type:'underline',attrs:{color}},{type:'strike',attrs:{color}}];
+    assert.equal(documentHtml(doc),'<p><s><u>safe</u></s></p>');
+  }
+});
+
+test('teacher correction exports preserve independently colored student decorations',()=>{
+  const page=reviewedPage('猫が好き。',[{id:'c',start:0,end:1,quote:'猫',replacement:'犬',explanation:'Fixture explanation.'}]);
+  page.content.content![0].content![0].marks=[{type:'textStyle',attrs:{color:'#223344'}},{type:'underline',attrs:{color:'#448361'}},{type:'strike',attrs:{color:'#9065b0'}}];
+  const copied=clipboardContents(page,true,{start:0,end:1});
+  assert.match(copied.html,/<u style="text-decoration-color:#448361">/);
+  assert.match(copied.html,/<s style="text-decoration-color:#9065b0">/);
+  assert.match(copied.html,/<span style="color:#223344">/);
+  assert.match(copied.html,/<del style="text-decoration-color:#b4483c">猫<\/del>/);
+  assert.match(copied.text,/猫 → 犬/);
+});
+
+test('pencil colors survive editor schema persistence and exported color parsing independently',()=>{
+  const schema=getSchema([StarterKit,TextStyle,PencilColors]);
+  const source=textDocument('sample');
+  source.content![0].content![0].marks=[{type:'textStyle',attrs:{color:'#26231f'}},{type:'underline',attrs:{color:'#9a4b43'}},{type:'strike',attrs:{color:'#205f91'}}];
+  const restored=schema.nodeFromJSON(JSON.parse(JSON.stringify(source))).toJSON();
+  const marks=restored.content[0].content[0].marks;
+  assert.equal(marks.find((mark:{type:string})=>mark.type==='textStyle').attrs.color,'#26231f');
+  assert.equal(marks.find((mark:{type:string})=>mark.type==='underline').attrs.color,'#9a4b43');
+  assert.equal(marks.find((mark:{type:string})=>mark.type==='strike').attrs.color,'#205f91');
+  const html=documentHtml(restored);
+  for(const [type,tag,color] of [['underline','u','#9a4b43'],['strike','s','#205f91']]){
+    const match=new RegExp(`<${tag} style="text-decoration-color:(#[0-9a-f]{6})">`).exec(html);assert.ok(match);
+    const rule=schema.marks[type].spec.parseDOM!.find(rule=>'tag' in rule&&rule.tag===tag)!;
+    assert.ok('getAttrs' in rule&&rule.getAttrs);
+    // Exercise the actual schema's CSS attribute parser with clipboard output;
+    // browser HTML parsing additionally normalizes these values to RGB.
+    const attrs=rule.getAttrs!({style:{textDecorationColor:match[1]}} as never);
+    assert.notEqual(attrs,false);
+    assert.equal(schema.marks[type].create(attrs||{}).attrs.color,color);
+    const rgb=type==='underline'?'rgb(154, 75, 67)':'rgb(32, 95, 145)';
+    const normalized=rule.getAttrs!({style:{textDecorationColor:rgb}} as never);
+    assert.notEqual(normalized,false);
+    assert.equal(schema.marks[type].create(normalized||{}).attrs.color,color);
   }
 });
 

@@ -6,10 +6,10 @@ import { Bold, Italic, Underline, Strikethrough, Highlighter, Copy, Scissors, Cl
 import { clipboardContents, writeClipboard } from '../lib/clipboard.ts';
 import { documentText, type Page, type Review } from '../lib/model.ts';
 import { markForReview } from '../lib/store.ts';
-import { COLOR_PALETTE, FONT_FAMILIES, FONT_SIZES, floatingPosition, isFontFamily, isTextColor, sameEditorSelection, selectionDocumentRange } from '../lib/editor-formatting.ts';
+import { COLOR_PALETTE, PENCIL_COLORS, FONT_FAMILIES, FONT_SIZES, floatingPosition, isFontFamily, isTextColor, sameEditorSelection, selectionDocumentRange } from '../lib/editor-formatting.ts';
 
 type Anchor = { left: number; right: number; top: number; bottom: number };
-type SelectionState = { from: number; to: number; anchor: Anchor; active: string; color: string; fontSize: string; fontFamily: string; highlight: string };
+type SelectionState = { from: number; to: number; anchor: Anchor; active: string; color: string; fontSize: string; fontFamily: string; highlight: string; underlineColor:string; strikeColor:string };
 type ContextState = { left: number; top: number };
 
 export interface EditorMenusProps {
@@ -20,11 +20,15 @@ export interface EditorMenusProps {
   allowEditing: boolean;
 }
 
+function paletteLabel(kind:string | null) {
+  return kind === 'text' ? 'Text color' : kind === 'highlight' ? 'Highlight color' : kind === 'underline' ? 'Underline' : 'Strikethrough';
+}
+
 function notice(message: string, error = false) {
   window.dispatchEvent(new CustomEvent('notebook:notice', { detail: { message, error } }));
 }
 
-function selectionAppearance(editor: Editor): Pick<SelectionState, 'active' | 'color' | 'fontSize' | 'fontFamily' | 'highlight'> {
+function selectionAppearance(editor: Editor): Pick<SelectionState, 'active' | 'color' | 'fontSize' | 'fontFamily' | 'highlight' | 'underlineColor' | 'strikeColor'> {
   const styles = editor.getAttributes('textStyle');
   const location = editor.view.domAtPos(editor.state.selection.from);
   const element = location.node instanceof Element ? location.node : location.node.parentElement;
@@ -32,10 +36,12 @@ function selectionAppearance(editor: Editor): Pick<SelectionState, 'active' | 'c
   const highlight = editor.getAttributes('highlight');
   return {
     active: ['bold', 'italic', 'underline', 'strike', 'highlight'].filter(mark => editor.isActive(mark)).join('|'),
-    color: isTextColor(styles.color) ? styles.color : '#35413f',
+    color: isTextColor(styles.color) ? styles.color : '#4e4d47',
     fontSize: typeof styles.fontSize === 'string' ? styles.fontSize : renderedSize,
     fontFamily: isFontFamily(styles.fontFamily) ? styles.fontFamily : 'handwriting',
     highlight: isTextColor(highlight.color) ? highlight.color : '#fff2a8',
+    underlineColor: isTextColor(editor.getAttributes('underline').color) ? editor.getAttributes('underline').color : PENCIL_COLORS[0].underline,
+    strikeColor: isTextColor(editor.getAttributes('strike').color) ? editor.getAttributes('strike').color : PENCIL_COLORS[0].strike,
   };
 }
 
@@ -55,7 +61,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
   const composing = useRef(false);
   const frame = useRef(0);
   const [marking, setMarking] = useState(false);
-  const [colorMenu, setColorMenu] = useState<'text' | 'highlight' | null>(null);
+  const [colorMenu, setColorMenu] = useState<'text' | 'highlight' | 'underline' | 'strike' | null>(null);
   const paletteMenu = useRef<HTMLDivElement>(null);
   const editable = allowEditing && page.section === 'student';
   const editableRef = useRef(editable);
@@ -189,7 +195,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     if (!editor || !editable || !selectionRef.current) return;
     const focused = document.activeElement instanceof HTMLElement && formatMenu.current?.contains(document.activeElement) ? document.activeElement : null;
     const returnFocus = focused && paletteMenu.current?.contains(focused)
-      ? formatMenu.current?.querySelector<HTMLButtonElement>(`[aria-label="${colorMenu === 'text' ? 'Text color' : 'Highlight color'}"]`) : focused;
+      ? formatMenu.current?.querySelector<HTMLButtonElement>(`[aria-label="${paletteLabel(colorMenu)}"]`) : focused;
     restoreSelection(); action(editor); flush();
     const current = selectionRef.current;
     if (current) {
@@ -366,7 +372,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     {selection && editable && !context && <div ref={formatMenu} className="selection-format-menu" role="toolbar" aria-label="Format writing" aria-orientation="horizontal" style={{ position: 'fixed', ...formatPosition }} onKeyDown={event => {
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
-        if (colorMenu) { const kind = colorMenu; setColorMenu(null); formatMenu.current?.querySelector<HTMLButtonElement>(`[aria-label="${kind === 'text' ? 'Text color' : 'Highlight color'}"]`)?.focus(); }
+        if (colorMenu) { const kind = colorMenu; setColorMenu(null); formatMenu.current?.querySelector<HTMLButtonElement>(`[aria-label="${paletteLabel(kind)}"]`)?.focus(); }
         else { dismissedSelection.current = `${selection.from}:${selection.to}`; setSelection(null); restoreSelection(); }
         return;
       }
@@ -378,28 +384,36 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     }}>
       <button type="button" className="format-toggle" aria-label="Bold" title="Bold" aria-pressed={active('bold')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleBold(); })}><Bold size={16} /></button>
       <button type="button" className="format-toggle" aria-label="Italic" title="Italic" aria-pressed={active('italic')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleItalic(); })}><Italic size={16} /></button>
-      <button type="button" className="format-toggle" aria-label="Underline" title="Underline" aria-pressed={active('underline')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleUnderline(); })}><Underline size={16} /></button>
-      <button type="button" className="format-toggle" aria-label="Strikethrough" title="Strikethrough" aria-pressed={active('strike')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleStrike(); })}><Strikethrough size={16} /></button>
+      <button type="button" className="format-toggle format-color-trigger" style={{ color:active('underline') ? selection.underlineColor : undefined }} aria-label="Underline" title="Underline" aria-pressed={active('underline')} onMouseDown={event => event.preventDefault()} aria-haspopup="menu" aria-expanded={colorMenu === 'underline'} onClick={() => setColorMenu(menu => menu === 'underline' ? null : 'underline')}><Underline size={16} /><ChevronDown size={10} /></button>
+      <button type="button" className="format-toggle format-color-trigger" style={{ color:active('strike') ? selection.strikeColor : undefined }} aria-label="Strikethrough" title="Strikethrough" aria-pressed={active('strike')} onMouseDown={event => event.preventDefault()} aria-haspopup="menu" aria-expanded={colorMenu === 'strike'} onClick={() => setColorMenu(menu => menu === 'strike' ? null : 'strike')}><Strikethrough size={16} /><ChevronDown size={10} /></button>
       <button type="button" className="format-color-trigger" aria-label="Text color" title="Text color" aria-haspopup="menu" aria-expanded={colorMenu === 'text'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'text' ? null : 'text')}><span style={{ color: selection.color }}>A</span><ChevronDown size={10} /></button>
       <select className="format-family-select" aria-label="Font family" value={selection.fontFamily} onChange={event => { const value = event.currentTarget.value; if (isFontFamily(value)) format(current => { current.commands.setMark('textStyle', { fontFamily: value }); }); }}>{FONT_FAMILIES.map(family => <option key={family.value} value={family.value}>{family.name}</option>)}</select>
       <select className="format-size-select" aria-label="Font size" value={selection.fontSize} onChange={event => { const value = event.currentTarget.value || null; format(current => { current.commands.setMark('textStyle', { fontSize: value }); }); }}><option value="">Size</option>{FONT_SIZES.map(size => <option key={size} value={size}>{size.slice(0, -2)}</option>)}</select>
       <button type="button" className="format-color-trigger" aria-label="Highlight color" title="Highlight selected text" aria-haspopup="menu" aria-expanded={colorMenu === 'highlight'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'highlight' ? null : 'highlight')}><Highlighter size={16} /><ChevronDown size={10} /></button>
       <button type="button" className="selection-review-action" disabled={marking || !hasSelection} onMouseDown={event => event.preventDefault()} onClick={() => void mark()}><Check size={15} />{marking ? 'Saving…' : 'Mark for review'}</button>
-      {colorMenu && <div ref={paletteMenu} className="format-color-palette" role="menu" aria-label={colorMenu === 'text' ? 'Text colors' : 'Highlight colors'} onKeyDown={event => {
+      {colorMenu && <div ref={paletteMenu} className="format-color-palette" role="menu" aria-label={`${paletteLabel(colorMenu)} options`} onKeyDown={event => {
         if (!paletteMenu.current) return;
         const options = Array.from(paletteMenu.current.querySelectorAll<HTMLButtonElement>('button'));
         const index = options.indexOf(document.activeElement as HTMLButtonElement);
         const next = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? (index + 1) % options.length : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? (index - 1 + options.length) % options.length : event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : -1;
         if (next >= 0) { event.preventDefault(); options[next]?.focus(); }
       }}>
-        {COLOR_PALETTE.map(option => {
-          const value = colorMenu === 'text' ? option.text : option.highlight;
-          const checked = colorMenu === 'text' ? value ? selection.color === value : !editor?.getAttributes('textStyle').color : value ? active('highlight') && selection.highlight === value : !active('highlight');
+        {(colorMenu === 'highlight'
+          ? COLOR_PALETTE.map(option => ({ name:option.name, value:option.highlight }))
+          : [...(colorMenu === 'underline' || colorMenu === 'strike' ? [{ name:'None', value:null }] : []), ...PENCIL_COLORS.map(option => ({ name:option.name, value:colorMenu === 'underline' ? option.underline : colorMenu === 'strike' ? option.strike : option.text }))]
+        ).map(option => {
+          const { value } = option;
+          const mark = colorMenu === 'underline' ? 'underline' : colorMenu === 'strike' ? 'strike' : 'highlight';
+          const currentColor = mark === 'underline' ? selection.underlineColor : mark === 'strike' ? selection.strikeColor : selection.highlight;
+          const checked = colorMenu === 'text' ? value ? selection.color === value : !editor?.getAttributes('textStyle').color : value ? active(mark) && currentColor === value : !active(mark);
           return <button type="button" className="format-palette-option" role="menuitemradio" aria-checked={checked} aria-label={`${option.name} ${colorMenu}`} key={option.name} onMouseDown={event => event.preventDefault()} onClick={() => {
             const kind = colorMenu;
-            format(current => { if (kind === 'text') current.commands.setMark('textStyle', { color: value }); else if (value) current.commands.setMark('highlight', { color: value }); else current.commands.unsetMark('highlight'); });
+            format(current => {
+              if (kind === 'text') current.commands.setMark('textStyle', { color:value });
+              else if (kind) { const type = kind === 'highlight' ? 'highlight' : kind === 'underline' ? 'underline' : 'strike'; if (value) current.commands.setMark(type,{ color:value }); else current.commands.unsetMark(type); }
+            });
             setColorMenu(null);
-          }}><span className="format-palette-swatch" style={colorMenu === 'text' ? { color: value || 'inherit' } : { backgroundColor: value || 'transparent' }}>A</span><span>{option.name}</span></button>;
+          }}><span className="format-palette-swatch" style={colorMenu === 'highlight' ? { backgroundColor:value || 'transparent' } : { color:value || 'inherit' }}>{colorMenu === 'underline' ? 'U' : colorMenu === 'strike' ? 'S' : 'A'}</span><span>{option.name}</span></button>;
         })}
       </div>}
     </div>}

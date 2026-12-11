@@ -49,3 +49,5 @@ Highlighter pigment is measured per text fragment and painted behind level text.
 Pencil gestures now follow I/C/S momentum:70% near-straight I,25% single-parabola C,5% tangent-matched two-parabola S. Avoid repetitive sinusoidal wobble. Fine low-contrast grain is evenly distributed through jittered cells and shared by underlines and all strikes, including teacher red. Keep highlights and glyphs unchanged.
 
 Quick visual test: halve underline and strikethrough stroke thickness, retaining the accepted I/C/S geometry, grain and colors. Underlines use0.9/1.4px and strikes0.75/1px for short/long fragments.
+
+Writing color menus offer four named choices:Black,Red,Blue,Green. Text, underline and strike colors are separate attributes with independently tuned hex values. Underline/strike icons open their palettes, includingNone toremoveonlythatmark. Keep highlight choices unchanged. Strikes, including teacherred, use muchstronger pigment at the accepted half-width; colorselection doesnotrecolorletters. Preserve markcolors through clipboard, undo and save/reload; validate onlysafe six-digithex attrs. Existing othertextcolors are preserved in saved pages.

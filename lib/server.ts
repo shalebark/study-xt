@@ -60,7 +60,7 @@ export function validateDocument(value: unknown): DocNode {
           if (!['text','hardBreak','image'].includes(String(n.type)) || Object.keys(attrs).some(key => !allowed.includes(key)) || !isId(attrs.reviewId) || (mark.type === 'correctionAnchor' && (typeof attrs.correctionId !== 'string' || !attrs.correctionId || attrs.correctionId.length > 1000))) fail(400, 'Invalid annotation anchor reference.');
           if (n.type !== 'image' && !['paragraph','heading','codeBlock'].includes(parentType??'')) fail(400, 'Annotation marks must be inline with writing.');
         }
-        if (mark.type === 'textStyle' || mark.type === 'highlight') {
+        if (['textStyle','highlight','underline','strike'].includes(String(mark.type))) {
           const attrs = object(mark.attrs ?? {});
           const allowed = mark.type === 'textStyle' ? ['color', 'fontSize', 'fontFamily'] : ['color'];
           if (Object.keys(attrs).some(key => !allowed.includes(key))) fail(400, 'Unsupported text style attribute.');

@@ -1,4 +1,4 @@
-import { Mark, mergeAttributes } from '@tiptap/core';
+import { Extension, Mark, mergeAttributes } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { ReviewTarget } from './model.ts';
 
@@ -16,6 +16,13 @@ export const COLOR_PALETTE = [
   { name: 'Pink', text: '#c14c8a', highlight: '#f5e0e9' },
   { name: 'Red', text: '#d44c47', highlight: '#ffe2dd' },
 ] as const;
+// Four familiar color names, tuned independently for letters and pencil marks.
+export const PENCIL_COLORS = [
+  { name:'Black', text:null, underline:'#625f54', strike:'#26231f' },
+  { name:'Red', text:'#b3483a', underline:'#9a4b43', strike:'#9f2923' },
+  { name:'Blue', text:'#337ea9', underline:'#517896', strike:'#205f91' },
+  { name:'Green', text:'#448361', underline:'#5b7d58', strike:'#2c663c' },
+] as const;
 export const isTextColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 export const isFontSize = (value: unknown): value is FontSize => typeof value === 'string' && /^(?:[89]|[12][0-9]|3[0-6])px$/.test(value);
 export const FONT_FAMILIES = [
@@ -31,6 +38,18 @@ function parsedColor(value: string): string | null {
   if (!rgb || rgb.slice(1).some(component => Number(component) > 255)) return null;
   return '#' + rgb.slice(1).map(component => Number(component).toString(16).padStart(2, '0')).join('');
 }
+
+export const PencilColors = Extension.create({
+  name:'pencilColors',
+  addGlobalAttributes() {
+    return [{ types:['underline','strike'], attributes:{ color:{
+      default:null,
+      parseHTML:(element:HTMLElement) => parsedColor(element.style.textDecorationColor),
+      renderHTML:(attributes:Record<string,unknown>) => isTextColor(attributes.color)
+        ? { 'data-pencil-color':attributes.color, style:`text-decoration-color:${attributes.color}` } : {},
+    } } }];
+  },
+});
 
 export const TextStyle = Mark.create({
   name: 'textStyle',

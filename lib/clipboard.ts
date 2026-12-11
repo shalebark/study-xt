@@ -109,8 +109,12 @@ export function documentHtml(doc: DocNode, corrections: Correction[] = [], reque
     for (const mark of node.marks ?? []) {
       if (mark.type === 'bold') html = `<strong>${html}</strong>`;
       if (mark.type === 'italic') html = `<em>${html}</em>`;
-      if (mark.type === 'strike') html = `<s>${html}</s>`;
-      if (mark.type === 'underline') html = `<u>${html}</u>`;
+      if (mark.type === 'strike' || mark.type === 'underline') {
+        const tag = mark.type === 'strike' ? 's' : 'u';
+        const color = mark.attrs?.color;
+        const style = typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) ? ` style="text-decoration-color:${color}"` : '';
+        html = `<${tag}${style}>${html}</${tag}>`;
+      }
       if (mark.type === 'code') html = `<code>${html}</code>`;
       if (mark.type === 'textStyle') {
         const styles: string[] = [];
