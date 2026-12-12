@@ -35,22 +35,31 @@
   background-clip:content-box;
 }
 .notebook-world>.notebook-paper { width:100%; max-width:none; margin:0; }
-/* A light cut-paper seam frames the writing without consuming its width. */
-.notebook-world>.notebook-paper::before {
-  content:"";
+/* Small SVG tiles keep the cut edge irregular without filtering
+   the entire notebook. The center remains transparent and the bottom open. */
+.notebook-paper-edge {
   position:absolute;
-  top:-14px;
-  right:-14px;
+  top:-24px;
+  right:-24px;
   bottom:0;
-  left:-14px;
+  left:-24px;
+  z-index:0;
   pointer-events:none;
-  border:1px solid #b9b6a98a;
-  border-bottom:0;
-  border-radius:3px 5px 0 0 / 4px 2px 0 0;
-  box-shadow:inset 1px 0 0 #ffffffb0,inset -1px 0 0 #ffffff90,inset 0 1px 0 #ffffffb0;
-  filter:drop-shadow(0 0 1.5px #57513e12);
 }
-.notebook-world>.teacher-paper::before { top:-30px; }
+.notebook-paper-edge>i { position:absolute; display:block; pointer-events:none; }
+.notebook-paper-edge-top {
+  top:0; left:10px; right:10px; height:24px;
+  background:url('/assets/notebook-edge-top.svg') left top / 512px 24px repeat-x;
+}
+.notebook-paper-edge-left {
+  top:10px; left:0; bottom:0; width:24px;
+  background:url('/assets/notebook-edge-left.svg') left top / 24px 512px repeat-y;
+}
+.notebook-paper-edge-right {
+  top:10px; right:0; bottom:0; width:24px;
+  background:url('/assets/notebook-edge-right.svg') right top / 24px 512px repeat-y;
+}
+.teacher-paper>.notebook-paper-edge { top:-40px; }
 
 .notebook-viewport[data-tool="hand"],
 .notebook-workspace[data-tool="hand"] .notebook-viewport { cursor:grab; touch-action:none; }
