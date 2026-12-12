@@ -7,7 +7,6 @@ import { TextSelection } from '@tiptap/pm/state';
 import { Hand, MousePointer2, Type, Square, Minus, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
 import { canvasMetadata, ROW_HEIGHT, MAX_CANVAS_ROWS, MAX_CANVAS_REGIONS, MAX_CANVAS_RECTANGLES, type CanvasRectangle, type CanvasRegionAttributes } from '../lib/canvas.ts';
 import { notebookToolShortcut } from '../lib/notebook-shortcuts.ts';
-import { notebookWritingContinuationHit } from '../lib/notebook-writing-hit.ts';
 import { clampNotebookZoom, overviewDragScrollDelta, paperXToStoredX, storedXToPaperX, notebookOverviewGeometry } from '../lib/notebook-navigation.ts';
 import type { DocNode } from '../lib/model.ts';
 import { pencilStroke } from '../lib/pencil-strokes.ts';
@@ -22,17 +21,14 @@ const clamp = (n:number,min:number,max:number) => Math.max(min,Math.min(max,n));
 const INSET = 16;
 
 function hitsWriting(region:HTMLElement,x:number,y:number):boolean {
-  const hit=(r:DOMRect|DOMRectReadOnly)=>x>=r.left-5&&x<=r.right+5&&y>=r.top-3&&y<=r.bottom+3;
+  const hit=(r:DOMRect|DOMRectReadOnly)=>r.width>0&&r.height>0&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;
   for(const image of region.querySelectorAll('img'))if(hit(image.getBoundingClientRect()))return true;
   const walker=document.createTreeWalker(region,NodeFilter.SHOW_TEXT);
   let node:Node|null;
   while((node=walker.nextNode())){
-    if(!node.textContent?.length||node.parentElement?.closest('[contenteditable="false"]'))continue;
+    if(!node.textContent?.trim()||node.parentElement?.closest('[contenteditable="false"]'))continue;
     const range=document.createRange();range.selectNodeContents(node);
     if(Array.from(range.getClientRects()).some(hit))return true;
-  }
-  for(const line of region.querySelectorAll('p,h1,h2,h3'))if(!line.textContent?.length){
-    const r=line.getBoundingClientRect();if(y>=r.top&&y<=r.bottom&&x>=r.left-5&&x<=r.left+18)return true;
   }
   return false;
 }
@@ -240,19 +236,6 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
       const region=(event.target as HTMLElement).closest<HTMLElement>('.canvas-region,.notebook-flow');
       if(region&&hitsWriting(region,event.clientX,event.clientY)){setSelected(null);return;}
       if(!readOnly&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&at.x>=0&&at.x<=geometry.bodyWidth&&at.y>=0&&at.y<=geometry.bodyHeight){
-        const continuation=notebookWritingContinuationHit(editor,event.clientX,event.clientY,region?.matches('.canvas-region')?region:null);
-        if(continuation){
-          setSelected(null);
-          // Keep native whitespace drag-selection within the same writing.
-          if(continuation.region===region)return;
-          event.preventDefault();event.stopPropagation();
-          const selection=event.shiftKey
-            ?TextSelection.between(editor.state.doc.resolve(editor.state.selection.anchor),editor.state.doc.resolve(continuation.position))
-            :TextSelection.create(editor.state.doc,continuation.position);
-          editor.view.dispatch(editor.state.tr.setSelection(selection));
-          editor.view.focus();
-          return;
-        }
         // Shift-click extends native selection instead of placing writing.
         if(event.shiftKey){setSelected(null);return;}
         begin(event,'place');
