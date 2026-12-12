@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="24" viewBox="0 0 512 24">
+  <title>Calm paper bottom edge</title>
+  <defs><filter id="shadow" x="-32" y="-8" width="576" height="40" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="1.65"/></filter></defs>
+  <path d="M-24.00,14.00 L0.00,14.00 L111.00,14.24 L211.00,14.35 L293.00,14.32 L383.00,14.35 L447.00,14.35 L512.00,14.00 L536.00,14.00 L536.00,0.00 L-24.00,0.00 Z" fill="#625a48" opacity=".16" filter="url(#shadow)"/>
+  <path d="M-24.00,14.00 L0.00,14.00 L111.00,14.24 L211.00,14.35 L293.00,14.32 L383.00,14.35 L447.00,14.35 L512.00,14.00 L536.00,14.00 L536.00,0.00 L-24.00,0.00 Z" fill="#fcfcf8"/>
+  <path d="M0.00,14.00 L111.00,14.24 L211.00,14.35 L293.00,14.32 L383.00,14.35 L447.00,14.35 L512.00,14.00" fill="none" stroke="#b5afa1" stroke-width=".65" opacity=".5" stroke-linejoin="round"/>
+  <path d="M0.00,13.15 L111.00,13.39 L211.00,13.50 L293.00,13.47 L383.00,13.50 L447.00,13.50 L512.00,13.15" fill="none" stroke="#fffffd" stroke-width=".7" opacity=".9"/>
+  <path d="M210.60,14.90 L211.20,14.25 M446.60,14.90 L447.20,14.25" fill="none" stroke="#beb8aa" stroke-width=".45" opacity=".4"/>
+</svg>

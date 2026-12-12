@@ -19,7 +19,7 @@
   overscroll-behavior:contain;
   scrollbar-width:thin;
   scrollbar-color:#c6c8bf transparent;
-  scroll-padding:72px 24px 180px;
+  scroll-padding:42px 24px 180px;
   touch-action:pan-x pan-y;
   -webkit-overflow-scrolling:touch;
 }
@@ -27,7 +27,7 @@
 .notebook-world {
   --notebook-gutter:clamp(140px,10vw,190px);
   position:relative;
-  padding:72px var(--notebook-gutter) 140px;
+  padding:42px var(--notebook-gutter) 140px;
   transform-origin:0 0;
   background-color:var(--paper,#fcfcf8);
   background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 29px,#c9d2d940 29px,#c9d2d940 30px);
@@ -35,13 +35,14 @@
   background-clip:content-box;
 }
 .notebook-world>.notebook-paper { width:100%; max-width:none; margin:0; }
+.notebook-world>.notebook-paper>.page-title-wrap { margin-bottom:48px; }
 /* Small SVG tiles keep the cut edge irregular without filtering
-   the entire notebook. The center remains transparent and the bottom open. */
+   the entire notebook. The center remains transparent. */
 .notebook-paper-edge {
   position:absolute;
   top:-24px;
   right:-24px;
-  bottom:0;
+  bottom:-24px;
   left:-24px;
   z-index:0;
   pointer-events:none;
@@ -49,15 +50,19 @@
 .notebook-paper-edge>i { position:absolute; display:block; pointer-events:none; }
 .notebook-paper-edge-top {
   top:0; left:10px; right:10px; height:24px;
-  background:url('/assets/notebook-edge-top.svg') left top / 512px 24px repeat-x;
+  background:url('/assets/notebook-edge-top.svg?v=2') left top / 512px 24px repeat-x;
 }
 .notebook-paper-edge-left {
-  top:10px; left:0; bottom:0; width:24px;
-  background:url('/assets/notebook-edge-left.svg') left top / 24px 512px repeat-y;
+  top:10px; left:0; bottom:10px; width:24px;
+  background:url('/assets/notebook-edge-left.svg?v=2') left top / 24px 512px repeat-y;
 }
 .notebook-paper-edge-right {
-  top:10px; right:0; bottom:0; width:24px;
-  background:url('/assets/notebook-edge-right.svg') right top / 24px 512px repeat-y;
+  top:10px; right:0; bottom:10px; width:24px;
+  background:url('/assets/notebook-edge-right.svg?v=2') right top / 24px 512px repeat-y;
+}
+.notebook-paper-edge-bottom {
+  bottom:0; left:10px; right:10px; height:24px;
+  background:url('/assets/notebook-edge-bottom.svg?v=2') left bottom / 512px 24px repeat-x;
 }
 .teacher-paper>.notebook-paper-edge { top:-40px; }
 
