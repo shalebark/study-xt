@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Editor } from '@tiptap/react';
-import { closeHistory } from '@tiptap/pm/history';
-import { TextSelection } from '@tiptap/pm/state';
+import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history';
+import { TextSelection, type Transaction } from '@tiptap/pm/state';
 import { Hand, MousePointer2, Type, Square, Minus, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
 import { canvasMetadata, ROW_HEIGHT, MAX_CANVAS_ROWS, MAX_CANVAS_REGIONS, MAX_CANVAS_RECTANGLES, type CanvasRectangle, type CanvasRegionAttributes } from '../lib/canvas.ts';
 import { notebookToolShortcut } from '../lib/notebook-shortcuts.ts';
 import { measureNotebookRegions, hitNotebookRegion, nearestNotebookLine, positionAtNotebookPoint, marqueeNotebookRegions, type NotebookRegion } from '../lib/notebook-regions.ts';
 import { notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection, type NotebookObjectSelection } from '../lib/notebook-object-selection.ts';
+import { notebookEmptyRegionCleanupKey, pruneEmptyNotebookRegions } from '../lib/notebook-empty-regions.ts';
 import { clampNotebookZoom, overviewDragScrollDelta, paperXToStoredX, storedXToPaperX, notebookOverviewGeometry } from '../lib/notebook-navigation.ts';
 import type { DocNode, Page } from '../lib/model.ts';
 import { clipboardContents } from '../lib/clipboard.ts';
@@ -41,6 +42,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
   const [marquee,setMarquee] = useState<{left:number;top:number;width:number;height:number}|null>(null);
   const [objectSelection,setObjectSelection] = useState<NotebookObjectSelection|null>(null);
   const objectSelectionRef=useRef<NotebookObjectSelection|null>(null);
+  const queueEmptyCleanup=useRef<()=>void>(()=>{});
   const [rectangles,setRectangles] = useState<CanvasRectangle[]>([]);
   const [selected,setSelected] = useState<string|null>(null);
   const [preview,setPreview] = useState<CanvasRectangle|null>(null);
@@ -137,6 +139,35 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     objectSelectionRef.current=value;setObjectSelection(value);
     if(editor&&!editor.isDestroyed)editor.view.dispatch(setNotebookObjectSelection(editor.state.tr,value));
   }
+
+  useEffect(()=>{
+    if(!editor||editor.isDestroyed||readOnly)return;
+    let frame=0;
+    const run=()=>{
+      frame=0;
+      if(editor.isDestroyed||editor.view.composing||gesture.current)return;
+      const active=editor.view.dom.ownerDocument.activeElement;
+      const keepActive=!!active&&(editor.view.dom.contains(active)||!!active.closest('.selection-format-menu,.editor-context-menu,[role="menu"]'));
+      let keepRegionId:string|null=null;
+      if(keepActive){
+        const {$from}=editor.state.selection;
+        for(let depth=$from.depth;depth>0;depth--)if($from.node(depth).type.name==='canvasRegion'){keepRegionId=$from.node(depth).attrs.id;break;}
+      }
+      const transaction=pruneEmptyNotebookRegions(editor.state,{keepRegionId});
+      if(transaction){editor.view.dispatch(transaction);editor.view.dispatch(closeHistory(editor.state.tr));}
+    };
+    const queue=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(run);};
+    const changed=({transaction}:{transaction:Transaction})=>{
+      if(isHistoryTransaction(transaction)){cancelAnimationFrame(frame);frame=0;return;}
+      if(transaction.getMeta(notebookEmptyRegionCleanupKey))return;
+      if(transaction.docChanged||transaction.selectionSet)queue();
+    };
+    queueEmptyCleanup.current=queue;
+    editor.on('transaction',changed);
+    editor.view.dom.ownerDocument.addEventListener('blur',queue,true);
+    queue();
+    return()=>{cancelAnimationFrame(frame);queueEmptyCleanup.current=()=>{};editor.off('transaction',changed);editor.view.dom.ownerDocument.removeEventListener('blur',queue,true);};
+  },[editor,readOnly]);
 
   useEffect(() => {
     if(!editor||editor.isDestroyed||!world.current)return;
@@ -359,6 +390,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     }
     showPreview(null);
     showWritingPreview();setMarquee(null);
+    queueEmptyCleanup.current();
   }
   function remove(){
     if(!editor||editor.isDestroyed||readOnly)return;
@@ -398,6 +430,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
       const g=gesture.current;gesture.current=null;
       if(g&&viewport.current?.hasPointerCapture(g.pointer))viewport.current.releasePointerCapture(g.pointer);
       showPreview(null);showWritingPreview();setMarquee(null);setPanning(false);selectObjects(null);setSelected(null);setTool('cursor');
+      queueEmptyCleanup.current();
     }
     else if((event.key==='Delete'||event.key==='Backspace')&&(selected||objectSelectionRef.current)&&!readOnly){event.preventDefault();remove();}
     else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)editor?.commands.redo();else editor?.commands.undo();}

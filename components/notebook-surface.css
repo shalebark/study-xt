@@ -310,3 +310,18 @@
   white-space:nowrap;
   border:0;
 }
+
+/* Tool cursors win over the editable surface's text cursor, without changing
+   toolbar buttons or menus outside the page's editing surface. */
+.notebook-workspace[data-tool="cursor"] .notebook-viewport,
+.notebook-workspace[data-tool="cursor"] .editor-surface,
+.notebook-workspace[data-tool="cursor"] .editor-surface * { cursor:default!important; }
+.notebook-workspace[data-tool="text"] .notebook-viewport,
+.notebook-workspace[data-tool="text"] .editor-surface,
+.notebook-workspace[data-tool="text"] .editor-surface * { cursor:text!important; }
+.notebook-workspace[data-tool="hand"] .notebook-viewport,
+.notebook-workspace[data-tool="hand"] .notebook-viewport * { cursor:grab!important; }
+.notebook-workspace[data-tool="hand"].is-panning .notebook-viewport,
+.notebook-workspace[data-tool="hand"].is-panning .notebook-viewport * { cursor:grabbing!important; }
+.notebook-workspace[data-tool="rectangle"] .notebook-viewport,
+.notebook-workspace[data-tool="rectangle"] .notebook-viewport * { cursor:crosshair!important; }

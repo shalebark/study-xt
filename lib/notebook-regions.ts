@@ -56,6 +56,7 @@ export function measureNotebookRegions(editor:Editor):NotebookRegion[] {
     const element=editor.view.nodeDOM(pos) as HTMLElement|null;
     if(!element||typeof element.getBoundingClientRect!=='function')return;
     const scale=editorScale(element),rows:NotebookRegionRow[]=[];
+    let emptyPosition:number|undefined;
     const region:NotebookRegion={id:container.type.name==='notebookFlow'?'flow':String(container.attrs.id),element,pos,nodeSize:container.nodeSize,scale,rows,bounds:{left:0,top:0,right:0,bottom:0}};
     container.descendants((block,relative)=>{
       const blockPos=pos+1+relative;
@@ -74,13 +75,13 @@ export function measureNotebookRegions(editor:Editor):NotebookRegion[] {
       const byRow=new Map<number,NotebookRegionRow>();
       const rowFor=(index:number,position:number)=>{
         let row=byRow.get(index);
-        if(!row){row={left:blockRect.left,top:blockRect.top+index*pitch,right:blockRect.left+8*scale,bottom:blockRect.top+(index+1)*pitch,from:position,to:position,empty:true};byRow.set(index,row);rowRuns.set(row,[]);}
+        if(!row){row={left:blockRect.left,top:blockRect.top+index*pitch,right:blockRect.left,bottom:blockRect.top+(index+1)*pitch,from:position,to:position,empty:true};byRow.set(index,row);rowRuns.set(row,[]);}
         return row;
       };
       const addEmpty=(position:number)=>{
         try{const point=editor.view.coordsAtPos(position),row=rowFor(rowAt(point),position);row.from=Math.min(row.from,position);row.to=Math.max(row.to,position);}catch{}
       };
-      const start=blockPos+1;addEmpty(start);
+      const start=blockPos+1;emptyPosition??=start;addEmpty(start);
       block.forEach((inline,offset)=>{
         if(inline.type.name==='hardBreak')addEmpty(start+offset+inline.nodeSize);
         else if(inline.isText){for(let i=0;i<(inline.text??'').length;i++)if(inline.text![i]==='\n')addEmpty(start+offset+i+1);}
@@ -113,21 +114,24 @@ export function measureNotebookRegions(editor:Editor):NotebookRegion[] {
           if(toOffset<=fromOffset)continue;
           let from:number,to:number;
           try{from=editor.view.posAtDOM(textNode,fromOffset);to=editor.view.posAtDOM(textNode,toOffset);}catch{continue;}
-          const row=rowFor(index,from),wasEmpty=row.empty;
-          row.left=Math.min(row.left,rect.left);row.right=wasEmpty?Math.max(blockRect.left,rect.right):Math.max(row.right,rect.right);
-          row.from=Math.min(row.from,from);row.to=Math.max(row.to,to);delete row.empty;
+          const row=rowFor(index,from);
+          row.left=Math.min(row.left,rect.left);row.right=Math.max(row.right,rect.right);
+          row.from=Math.min(row.from,from);row.to=Math.max(row.to,to);
+          // Spaces between written runs remain measurable, but a row made
+          // solely of whitespace/newlines never becomes an occupied target.
+          if(text.slice(fromOffset,toOffset).trim())delete row.empty;
           rowRuns.get(row)!.push({node:textNode,start:fromOffset,end:toOffset,from,to,left:rect.left,right:rect.right});
         }
       }
-      rows.push(...[...byRow.values()].sort((a,b)=>a.top-b.top||a.left-b.left));
+      rows.push(...[...byRow.values()].filter(row=>!row.empty).sort((a,b)=>a.top-b.top||a.left-b.left));
       return false;
     });
-    if(!rows.length){
-      const rect=element.getBoundingClientRect(),position=pos+2;
-      rows.push({left:rect.left,top:rect.top,right:rect.left+8*scale,bottom:rect.top+30*scale,from:position,to:position,empty:true});
+    if(rows.length)region.bounds={left:Math.min(...rows.map(row=>row.left)),top:Math.min(...rows.map(row=>row.top)),right:Math.max(...rows.map(row=>row.right)),bottom:Math.max(...rows.map(row=>row.bottom))};
+    else{
+      const rect=element.getBoundingClientRect();
+      region.bounds={left:rect.left,top:rect.top,right:rect.left,bottom:rect.top};
+      if(emptyPosition!==undefined)region.emptyPosition=emptyPosition;
     }
-    region.bounds={left:Math.min(...rows.map(row=>row.left)),top:Math.min(...rows.map(row=>row.top)),right:Math.max(...rows.map(row=>row.right)),bottom:Math.max(...rows.map(row=>row.bottom))};
-    if(rows.every(row=>row.empty))region.emptyPosition=rows[0].from;
     result.push(region);
   });
   return result;
@@ -135,27 +139,22 @@ export function measureNotebookRegions(editor:Editor):NotebookRegion[] {
 
 /** Last floating writing wins only where its contour is actually occupied. */
 export function hitNotebookRegion(regions:NotebookRegion[],x:number,y:number):NotebookRegionHit|null {
-  for(let index=regions.length-1;index>=0;index--){const region=regions[index];const row=region.rows.find(row=>x>=row.left&&x<=row.right&&y>=row.top&&y<row.bottom);if(row)return {region,row};}
+  for(let index=regions.length-1;index>=0;index--){const region=regions[index];const row=region.rows.find(row=>!row.empty&&x>=row.left&&x<=row.right&&y>=row.top&&y<row.bottom);if(row)return {region,row};}
   return null;
 }
 
 /** Blank clicks choose an actual line contour, never a transparent region tail. */
 export function nearestNotebookLine(regions:NotebookRegion[],x:number,y:number):NotebookLineHit|null {
-  let region:NotebookRegion|null=null,distance=Infinity;
-  for(let index=regions.length-1;index>=0;index--){
-    const closest=Math.min(...regions[index].rows.map(row=>{
-      const dx=Math.max(row.left-x,0,x-row.right),dy=Math.max(row.top-y,0,y-row.bottom);
-      return dx*dx+dy*dy;
-    }));
-    if(closest<distance){distance=closest;region=regions[index];}
-  }
-  if(!region)return null;
-  let found:NotebookLineHit|null=null,vertical=Infinity,endDistance=Infinity;
-  // Once a region is chosen, preserve the clicked visual row even when a
-  // longer lower line happens to have a diagonally nearer endpoint.
-  for(const row of region.rows){
-    const dy=Math.max(row.top-y,0,y-row.bottom),end=(x-row.right)**2+(y-(row.top+row.bottom)/2)**2;
-    if(dy<vertical||(dy===vertical&&end<endDistance)){vertical=dy;endDistance=end;found={region,row,position:row.to};}
+  let found:NotebookLineHit|null=null,vertical=Infinity,horizontal=Infinity,endDistance=Infinity;
+  // Preserve the clicked visual row across all regions. A horizontally nearby
+  // field above it must never steal the caret from writing on the same row.
+  for(let index=regions.length-1;index>=0;index--)for(const row of regions[index].rows){
+    if(row.empty)continue;
+    const dy=Math.max(row.top-y,0,y-row.bottom),dx=Math.max(row.left-x,0,x-row.right);
+    const end=(x-row.right)**2+(y-(row.top+row.bottom)/2)**2;
+    if(dy<vertical||(dy===vertical&&(dx<horizontal||(dx===horizontal&&end<endDistance)))){
+      vertical=dy;horizontal=dx;endDistance=end;found={region:regions[index],row,position:row.to};
+    }
   }
   return found;
 }
@@ -190,7 +189,8 @@ export function positionAtNotebookPoint(editor:Editor,region:NotebookRegion,row:
 export function marqueeNotebookRegions(editor:Editor,regions:NotebookRegion[],rectangle:NotebookRegionRect):NotebookMarqueeSelection {
   const rect=normalize(rectangle),ranges:NotebookMarqueeSelection['ranges']=[],regionIds:string[]=[];
   for(const region of regions){
-    if(region.rows.length&&region.rows.every(row=>contains(rect,row)))regionIds.push(region.id);
+    const occupied=region.rows.filter(row=>!row.empty);
+    if(occupied.length&&occupied.every(row=>contains(rect,row)))regionIds.push(region.id);
     for(const row of region.rows){
       if(!intersects(rect,row)||row.empty)continue;
       const from=positionAtNotebookPoint(editor,region,row,Math.max(rect.left,row.left)),to=positionAtNotebookPoint(editor,region,row,Math.min(rect.right,row.right));

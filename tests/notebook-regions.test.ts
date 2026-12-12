@@ -106,14 +106,18 @@ test('transparent float tails cannot steal older text and overlapping ink uses s
   assert.equal(hitNotebookRegion(f.regions,overlap.x,overlap.y)?.region,f.regions[2]);
 });
 
-test('soft-wrap and hardBreak positions remain line-local and explicit blank rows occupy only 8px',()=>{
+test('soft-wrap and hardBreak positions remain line-local while blank rows have no occupied contours',()=>{
   const wrapped=fixture([{paragraphs:[{runs:[{text:'abcdEFGH',wrap:4}]}]}]);
   assert.deepEqual(wrapped.regions[0].rows.map(row=>[row.from,row.to,row.top,row.right]),[[2,6,200,140],[6,10,230,140]]);
   const broken=fixture([{paragraphs:[{runs:[{text:'ab'},{br:true},{br:true},{text:'cd'}]}]}]);
-  assert.deepEqual(broken.regions[0].rows.map(row=>[row.from,row.to,!!row.empty,row.right-row.left]),[[2,4,false,20],[5,5,true,8],[6,8,false,20]]);
+  assert.deepEqual(broken.regions[0].rows.map(row=>[row.from,row.to,!!row.empty,row.right-row.left]),[[2,4,false,20],[6,8,false,20]]);
   const empty=fixture([{paragraphs:[{runs:[]}]}]);
   assert.equal(empty.regions[0].emptyPosition,2);
-  assert.equal(empty.regions[0].bounds.right-empty.regions[0].bounds.left,8);
+  assert.deepEqual(empty.regions[0].rows,[]);
+  assert.equal(empty.regions[0].bounds.right-empty.regions[0].bounds.left,0);
+  assert.equal(empty.regions[0].bounds.bottom-empty.regions[0].bounds.top,0);
+  assert.equal(nearestNotebookLine(empty.regions,100,200),null);
+  assert.deepEqual(marqueeNotebookRegions(empty.editor,empty.regions,empty.rectangle(-10,-10,100,100)),{ranges:[],regionIds:[]});
 });
 
 test('nearest line uses actual contours and returns the local line-end caret',()=>{
@@ -125,13 +129,31 @@ test('nearest line uses actual contours and returns the local line-end caret',()
   assert.equal(nearestNotebookLine(f.regions,nearMain.x,nearMain.y)?.region.id,'flow');
 });
 
-test('nearest-region selection then vertical row selection prevents a longer lower line stealing the click',()=>{
+test('global vertical row priority prevents a longer lower line stealing the click',()=>{
   const f=fixture([{paragraphs:[{runs:[{text:'abcdefghijklmn'}]},{runs:[{text:'abcdefghijk'}]},{runs:[{text:'abcdefghijklmnopq'}]}]}]);
   const point=f.point(200,15),found=nearestNotebookLine(f.regions,point.x,point.y);
   assert.equal(found?.row,f.regions[0].rows[0]);
   assert.equal(found?.position,f.regions[0].rows[0].to);
   const lower=f.point(200,95);
   assert.equal(nearestNotebookLine(f.regions,lower.x,lower.y)?.row,f.regions[0].rows[2]);
+});
+
+test('a horizontally nearby float above cannot steal a blank click on an occupied primary row',()=>{
+  const f=fixture([{paragraphs:[{top:300,runs:[{text:'primary'}]}]},{x:200,row:4,paragraphs:[{runs:[{text:'nearby'}]}]}]);
+  const click=f.point(280,315),found=nearestNotebookLine(f.regions,click.x,click.y);
+  assert.equal(found?.region.id,'flow');
+  assert.equal(found?.row,f.regions[0].rows[0]);
+  assert.equal(found?.position,f.regions[0].rows[0].to);
+  const between=f.point(280,90);
+  assert.equal(nearestNotebookLine(f.regions,between.x,between.y)?.region,f.regions[1],'when no row occupies the click, choose the vertically nearest written row');
+});
+
+test('same-row horizontal proximity breaks ties, with the last float winning identical contours',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'main'}]}]},{x:100,paragraphs:[{runs:[{text:'float'}]}]},{x:100,paragraphs:[{runs:[{text:'float'}]}]}]);
+  const right=f.point(170,15);
+  assert.equal(nearestNotebookLine(f.regions,right.x,right.y)?.region,f.regions[2]);
+  const left=f.point(50,15);
+  assert.equal(nearestNotebookLine(f.regions,left.x,left.y)?.region.id,'flow');
 });
 
 test('point mapping uses real grapheme boundaries across Japanese, emoji and zoom',()=>{
@@ -165,10 +187,48 @@ test('marquee keeps visually selected disjoint text separate and identifies only
   assert.equal(JSON.stringify(f.doc.toJSON()),before);
 });
 
-test('teacher widgets are excluded from geometry and empty primary writing remains selectable',()=>{
+test('teacher widgets and empty primary writing have no occupied hit area',()=>{
   const f=fixture([{paragraphs:[{runs:[]}]},{x:80,row:1,paragraphs:[{runs:[{text:'xy'},{text:'teacher control',excluded:true}]}]}]);
   assert.equal(f.regions[1].rows[0].right-f.regions[1].rows[0].left,20);
   const primary=f.point(4,15),outside=f.point(12,15);
-  assert.equal(hitNotebookRegion(f.regions,primary.x,primary.y)?.region.id,'flow');
+  assert.equal(hitNotebookRegion(f.regions,primary.x,primary.y),null);
   assert.equal(hitNotebookRegion(f.regions,outside.x,outside.y),null);
+});
+
+test('whitespace-only rows stay empty while spaces inside written lines retain caret mapping',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'   '}]},{runs:[{text:'a'},{text:'  '},{text:'b'}]},{runs:[{text:'a\n   \nb'}]}]}]);
+  assert.equal(f.regions[0].rows.length,3);
+  const middle=f.regions[0].rows[0];
+  assert.equal(middle.top,f.point(0,30).y);
+  assert.equal(middle.right-middle.left,40);
+  assert.equal(positionAtNotebookPoint(f.editor,f.regions[0],middle,f.point(20,45).x),middle.from+2);
+  assert.ok(!f.regions[0].rows.some(row=>row.top===f.point(0,90).y),'the literal whitespace-only line is not occupied');
+});
+
+test('75 synthetic regions with 68 empty ones never route blank Select hits to empty fields',()=>{
+  const definitions:Definition[]=[{paragraphs:Array.from({length:40},()=>({runs:[]}))}];
+  for(let index=0;index<74;index++)definitions.push({x:100+(index%3)*30,row:index<7?20+index*2:index%10,paragraphs:[{runs:index<7?[{text:`entry${index}`}]:index%2?[{text:'   '}]:[]}]});
+  const f=fixture(definitions);
+  assert.equal(f.regions.length,75);
+  assert.equal(f.regions.filter(region=>!region.rows.length).length,68);
+  const emptyLocation=f.point(105,15);
+  assert.equal(hitNotebookRegion(f.regions,emptyLocation.x,emptyLocation.y),null);
+  const nearest=nearestNotebookLine(f.regions,emptyLocation.x,emptyLocation.y);
+  assert.ok(nearest);
+  assert.ok(nearest.region.rows.length>0);
+  assert.equal(nearest.region,f.regions[1]);
+  const selection=marqueeNotebookRegions(f.editor,f.regions,f.rectangle(-10,-10,500,1200));
+  assert.equal(selection.regionIds.length,7);
+  assert.ok(selection.regionIds.every(id=>f.regions.find(region=>region.id===id)!.rows.length>0));
+});
+
+test('many blank primary paragraphs cannot steal the nearest target from actual primary text',()=>{
+  const paragraphs:Paragraph[]=Array.from({length:60},()=>({runs:[]}));
+  paragraphs[40]={runs:[{text:'actual writing'}]};
+  const f=fixture([{paragraphs}]),before=JSON.stringify(f.doc.toJSON());
+  assert.equal(f.regions[0].rows.length,1);
+  const click=f.point(20,15),nearest=nearestNotebookLine(f.regions,click.x,click.y);
+  assert.equal(nearest?.row,f.regions[0].rows[0]);
+  assert.equal(nearest?.position,f.regions[0].rows[0].to);
+  assert.equal(JSON.stringify(f.doc.toJSON()),before,'measurement never deletes learner blank paragraphs');
 });
