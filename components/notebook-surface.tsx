@@ -7,7 +7,7 @@ import { TextSelection, type Transaction } from '@tiptap/pm/state';
 import { Hand, MousePointer2, Type, Square, Minus, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
 import { canvasMetadata, ROW_HEIGHT, MAX_CANVAS_ROWS, MAX_CANVAS_REGIONS, MAX_CANVAS_RECTANGLES, type CanvasRectangle, type CanvasRegionAttributes } from '../lib/canvas.ts';
 import { notebookToolShortcut } from '../lib/notebook-shortcuts.ts';
-import { measureNotebookRegions, hitNotebookRegion, nearestNotebookLine, positionAtNotebookPoint, wordRangeAtNotebookPoint, marqueeNotebookRegions, type NotebookRegion } from '../lib/notebook-regions.ts';
+import { measureNotebookRegions, hitNotebookRegion, nearestNotebookLine, blankNotebookLine, positionAtNotebookPoint, wordRangeAtNotebookPoint, marqueeNotebookRegions, type NotebookRegion } from '../lib/notebook-regions.ts';
 import { mapNotebookObjectSelection, notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection, type NotebookObjectSelection } from '../lib/notebook-object-selection.ts';
 import { notebookEmptyRegionCleanupKey, pruneEmptyNotebookRegions } from '../lib/notebook-empty-regions.ts';
 import { clampNotebookZoom, overviewDragScrollDelta, paperXToStoredX, storedXToPaperX, notebookOverviewGeometry } from '../lib/notebook-navigation.ts';
@@ -266,6 +266,26 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     editor.view.focus();
     showCaretFormatting();
   }
+  function focusPaperLine(regions:NotebookRegion[],x:number,y:number){
+    if(!editor||editor.isDestroyed)return;
+    const written=nearestNotebookLine(regions,x,y);
+    if(written&&y>=written.row.top&&y<written.row.bottom){focusWriting(written.position);return;}
+    const blank=blankNotebookLine(regions,y);
+    if(blank){focusWriting(blank.position);return;}
+    const flow=regions.find(region=>region.id==='flow');
+    if(!flow)return;
+    const rows=[...flow.rows,...(flow.blankRows??[])];
+    const bottom=Math.max(...rows.map(row=>row.bottom));
+    if(y>=bottom&&Number.isFinite(bottom)){
+      const count=clamp(Math.floor((y-bottom)/(ROW_HEIGHT*flow.scale))+1,1,MAX_CANVAS_ROWS);
+      const end=flow.pos+flow.nodeSize-1;
+      let tr=closeHistory(editor.state.tr).insert(end,Array.from({length:count},()=>editor.schema.nodes.paragraph.create()));
+      tr=tr.setSelection(TextSelection.create(tr.doc,end+(count-1)*2+1));
+      selectObjects(null);setSelected(null);editor.view.dispatch(tr);editor.view.dispatch(closeHistory(editor.state.tr));
+      editor.view.focus();showCaretFormatting();return;
+    }
+    if(written)focusWriting(written.position);
+  }
   function commitWriting(regions:CanvasRegionAttributes[]){
     if(!editor||editor.isDestroyed||readOnly)return;
     const selection=objectSelectionRef.current;
@@ -398,8 +418,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
         selectObjects({ranges:selection.ranges,regionIds:selection.regionIds});setSelected(null);
         viewport.current?.focus({preventScroll:true});
       }else if(g.start.x>=0&&g.start.x<=geometry.bodyWidth&&g.start.y>=0&&g.start.y<=geometry.bodyHeight){
-        const line=nearestNotebookLine(g.regions??[],g.client.x,g.client.y);
-        if(line)focusWriting(line.position);
+        focusPaperLine(g.regions??[],g.client.x,g.client.y);
       }
     }
     if(!cancel&&g.moved&&next){
@@ -472,8 +491,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
         const word=wordRangeAtNotebookPoint(editor,ink.region,ink.row,event.clientX);
         if(word){event.preventDefault();event.stopPropagation();focusWriting(word.to,word.from);}
       }else if(effectiveTool==='cursor'){
-        const line=nearestNotebookLine(regions,event.clientX,event.clientY);
-        if(line){event.preventDefault();event.stopPropagation();focusWriting(line.position);}
+        event.preventDefault();event.stopPropagation();focusPaperLine(regions,event.clientX,event.clientY);
       }
     }}>
       <div className="notebook-extent" style={{position:'relative',width:Math.max(view.width,paperWidth*zoom+INSET*2),height:worldHeight*zoom+INSET*2}}>

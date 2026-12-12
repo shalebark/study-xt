@@ -4,7 +4,7 @@ import { getSchema, type Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { NotebookDocument, NotebookFlow, CanvasRegion } from '../components/canvas-region.ts';
 import { CorrectionPoint } from '../lib/annotation-editor.ts';
-import { hitNotebookRegion, marqueeNotebookRegions, measureNotebookRegions, nearestNotebookLine, positionAtNotebookPoint, wordRangeAtNotebookPoint } from '../lib/notebook-regions.ts';
+import { blankNotebookLine, hitNotebookRegion, marqueeNotebookRegions, measureNotebookRegions, nearestNotebookLine, positionAtNotebookPoint, wordRangeAtNotebookPoint } from '../lib/notebook-regions.ts';
 
 // Browser layout is deterministic here; PM nodes/positions use the real schema.
 type Box={left:number;top:number;right:number;bottom:number;width:number;height:number};
@@ -287,4 +287,56 @@ test('word selection honors the hit floating region rather than overlapping unde
   assert.deepEqual(wordRangeAtNotebookPoint(f.editor,hit.region,hit.row,click.x),{from:start,to:start+5});
   f.setComposing(true);
   assert.equal(wordRangeAtNotebookPoint(f.editor,hit.region,hit.row,click.x),null);
+});
+
+test('existing interior and trailing hardBreak blanks expose caret starts without occupied contours',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'first'},{br:true},{br:true},{text:'second'},{br:true}]}]}]),region=f.regions[0];
+  assert.equal(region.rows.length,2);
+  assert.deepEqual(region.blankRows?.map(row=>[row.from,row.to]),[[8,8],[16,16]]);
+  assert.equal(blankNotebookLine(f.regions,f.point(0,45).y)?.position,8);
+  assert.equal(blankNotebookLine(f.regions,f.point(0,105).y)?.position,16);
+  assert.equal(blankNotebookLine(f.regions,f.point(0,15).y),null);
+  assert.equal(blankNotebookLine(f.regions,f.point(0,135).y),null,'only existing blank rows are manufactured by measurement');
+  const blank=f.point(0,45);
+  assert.equal(hitNotebookRegion(f.regions,blank.x,blank.y),null);
+  assert.equal(marqueeNotebookRegions(f.editor,f.regions,f.rectangle(-10,30,100,60)).ranges.length,0);
+});
+
+test('blank primary paragraphs remain caret targets even when the entire main flow has no writing',()=>{
+  for(const zoom of [.5,1,1.75,2]){
+    const f=fixture([{paragraphs:[{runs:[]},{runs:[]}]}],zoom),region=f.regions[0];
+    assert.equal(region.rows.length,0);
+    assert.equal(region.blankRows?.length,2);
+    assert.equal(blankNotebookLine(f.regions,f.point(0,15).y)?.position,2);
+    assert.equal(blankNotebookLine(f.regions,f.point(0,45).y)?.position,4);
+    assert.equal(blankNotebookLine(f.regions,f.point(0,60).y),null);
+    assert.equal(nearestNotebookLine(f.regions,f.point(0,15).x,f.point(0,15).y),null);
+  }
+});
+
+test('fully empty floating regions never become blank-line targets',()=>{
+  const f=fixture([{paragraphs:[{runs:[]}]},{row:1,paragraphs:[{runs:[{br:true},{text:'   '},{br:true}]}]}]);
+  assert.equal(f.regions[1].rows.length,0);
+  assert.equal(f.regions[1].blankRows,undefined);
+  assert.equal(blankNotebookLine(f.regions,f.point(0,15).y)?.region.id,'flow');
+  assert.equal(blankNotebookLine(f.regions,f.point(0,45).y),null);
+  assert.equal(blankNotebookLine(f.regions,f.point(0,75).y),null);
+});
+
+test('written floats expose their own blank lines and last floating region wins overlapping blank bands',()=>{
+  const f=fixture([{paragraphs:[{top:120,runs:[]}]},{row:3,paragraphs:[{runs:[{text:'first'},{br:true}]}]},{row:3,paragraphs:[{runs:[{text:'second'},{br:true}]}]}]);
+  const line=blankNotebookLine(f.regions,f.point(0,135).y);
+  assert.equal(line?.region,f.regions[2]);
+  assert.equal(line?.position,f.regions[2].blankRows![0].from);
+  assert.equal(hitNotebookRegion(f.regions,f.point(0,135).x,f.point(0,135).y),null);
+});
+
+test('whitespace-only lines inside written floats preserve their actual caret starts',()=>{
+  const f=fixture([{paragraphs:[{runs:[]}]},{row:2,paragraphs:[{runs:[{text:'one\n   \ntwo'}]}]}]),region=f.regions[1];
+  assert.equal(region.rows.length,2);
+  assert.equal(region.blankRows?.length,1);
+  const before=JSON.stringify(f.doc.toJSON()),line=blankNotebookLine(f.regions,f.point(0,105).y);
+  assert.equal(line?.region,region);
+  assert.equal(line?.position,region.pos+2+4);
+  assert.equal(JSON.stringify(f.doc.toJSON()),before);
 });

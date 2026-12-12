@@ -10,6 +10,8 @@ export interface NotebookRegion {
   nodeSize:number;
   scale:number;
   rows:NotebookRegionRow[];
+  /** Existing logical blank lines for caret placement, never occupied ink. */
+  blankRows?:NotebookRegionRow[];
   bounds:NotebookRegionRect;
   emptyPosition?:number;
 }
@@ -55,7 +57,7 @@ export function measureNotebookRegions(editor:Editor):NotebookRegion[] {
     if(!['notebookFlow','canvasRegion'].includes(container.type.name))return;
     const element=editor.view.nodeDOM(pos) as HTMLElement|null;
     if(!element||typeof element.getBoundingClientRect!=='function')return;
-    const scale=editorScale(element),rows:NotebookRegionRow[]=[];
+    const scale=editorScale(element),rows:NotebookRegionRow[]=[],blankRows:NotebookRegionRow[]=[];
     let emptyPosition:number|undefined;
     const region:NotebookRegion={id:container.type.name==='notebookFlow'?'flow':String(container.attrs.id),element,pos,nodeSize:container.nodeSize,scale,rows,bounds:{left:0,top:0,right:0,bottom:0}};
     container.descendants((block,relative)=>{
@@ -124,6 +126,7 @@ export function measureNotebookRegions(editor:Editor):NotebookRegion[] {
         }
       }
       rows.push(...[...byRow.values()].filter(row=>!row.empty).sort((a,b)=>a.top-b.top||a.left-b.left));
+      blankRows.push(...[...byRow.values()].filter(row=>row.empty).sort((a,b)=>a.top-b.top||a.left-b.left));
       return false;
     });
     if(rows.length)region.bounds={left:Math.min(...rows.map(row=>row.left)),top:Math.min(...rows.map(row=>row.top)),right:Math.max(...rows.map(row=>row.right)),bottom:Math.max(...rows.map(row=>row.bottom))};
@@ -132,6 +135,7 @@ export function measureNotebookRegions(editor:Editor):NotebookRegion[] {
       region.bounds={left:rect.left,top:rect.top,right:rect.left,bottom:rect.top};
       if(emptyPosition!==undefined)region.emptyPosition=emptyPosition;
     }
+    if(container.type.name==='notebookFlow'||container.textContent.trim())region.blankRows=blankRows;
     result.push(region);
   });
   return result;
@@ -157,6 +161,15 @@ export function nearestNotebookLine(regions:NotebookRegion[],x:number,y:number):
     }
   }
   return found;
+}
+
+/** Existing blank lines are caret destinations, separate from occupied regions. */
+export function blankNotebookLine(regions:NotebookRegion[],y:number):NotebookLineHit|null {
+  for(let index=regions.length-1;index>=0;index--){
+    const region=regions[index],row=region.blankRows?.find(row=>y>=row.top&&y<row.bottom);
+    if(row)return {region,row,position:row.from};
+  }
+  return null;
 }
 
 /** Resolve a line-local caret without asking the browser to hit an overlapping region. */
