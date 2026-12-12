@@ -8,7 +8,7 @@ import { Hand, MousePointer2, Type, Square, Minus, Plus, Trash2, Undo2, Redo2 } 
 import { canvasMetadata, ROW_HEIGHT, MAX_CANVAS_ROWS, MAX_CANVAS_REGIONS, MAX_CANVAS_RECTANGLES, type CanvasRectangle, type CanvasRegionAttributes } from '../lib/canvas.ts';
 import { notebookToolShortcut } from '../lib/notebook-shortcuts.ts';
 import { measureNotebookRegions, hitNotebookRegion, nearestNotebookLine, blankNotebookLine, positionAtNotebookPoint, wordRangeAtNotebookPoint, marqueeNotebookRegions, type NotebookRegion } from '../lib/notebook-regions.ts';
-import { mapNotebookObjectSelection, notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection, type NotebookObjectSelection } from '../lib/notebook-object-selection.ts';
+import { getNotebookObjectSelection, mapNotebookObjectSelection, notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection, type NotebookObjectSelection } from '../lib/notebook-object-selection.ts';
 import { notebookEmptyRegionCleanupKey, pruneEmptyNotebookRegions } from '../lib/notebook-empty-regions.ts';
 import { clampNotebookZoom, overviewDragScrollDelta, paperXToStoredX, storedXToPaperX, notebookOverviewGeometry } from '../lib/notebook-navigation.ts';
 import type { DocNode, Page } from '../lib/model.ts';
@@ -129,7 +129,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     if(!editor||editor.isDestroyed)return;
     editor.registerPlugin(notebookObjectSelectionPlugin());
     const changed=({transaction}:{transaction:{docChanged:boolean}})=>{
-      if(transaction.docChanged){objectSelectionRef.current=null;setObjectSelection(null);}
+      if(transaction.docChanged){const value=getNotebookObjectSelection(editor.state);const next=value.ranges.length||value.regionIds.length?value:null;objectSelectionRef.current=next;setObjectSelection(next);}
     };
     editor.on('transaction',changed);
     return()=>{editor.off('transaction',changed);if(!editor.isDestroyed)editor.unregisterPlugin(notebookObjectSelectionKey);};

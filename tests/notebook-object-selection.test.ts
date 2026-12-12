@@ -3,8 +3,13 @@ import assert from 'node:assert/strict';
 import { Schema, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { DecorationSet } from '@tiptap/pm/view';
-import { closeHistory, history, undoDepth } from '@tiptap/pm/history';
-import { getNotebookObjectSelection, mapNotebookObjectSelection, notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection } from '../lib/notebook-object-selection.ts';
+import { closeHistory, history, redo, undo, undoDepth } from '@tiptap/pm/history';
+import { getSchema } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import { CanvasRegion, NotebookDocument, NotebookFlow } from '../components/canvas-region.ts';
+import { Highlight, PencilColors, TextStyle } from '../lib/editor-formatting.ts';
+import { AnnotationDocument, CorrectionAnchor, CorrectionPoint, ReviewAnchor, annotationEditPlugin, editorBindings } from '../lib/annotation-editor.ts';
+import { formatNotebookObjectSelection, getNotebookObjectSelection, mapNotebookObjectSelection, notebookFormattingRanges, notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection } from '../lib/notebook-object-selection.ts';
 import { pruneEmptyNotebookRegions } from '../lib/notebook-empty-regions.ts';
 
 const schema = new Schema({
@@ -133,4 +138,138 @@ test('mapped selections drop deleted ranges and keep flow identity only while th
   assert.deepEqual(mapNotebookObjectSelection(null,cleanup),{ranges:[],regionIds:[]});
   const withoutFlow=state.tr.delete(0,flow.nodeSize);
   assert.deepEqual(mapNotebookObjectSelection({ranges:[],regionIds:['flow','empty']},withoutFlow),{ranges:[],regionIds:['empty']});
+});
+
+const floatId='00000000-0000-4000-8000-000000000001';
+const formatSchema=getSchema([
+  StarterKit.configure({document:false,trailingNode:false}),NotebookDocument,NotebookFlow,CanvasRegion,
+  TextStyle,PencilColors,Highlight,AnnotationDocument,CorrectionAnchor,ReviewAnchor,CorrectionPoint,
+]);
+function formattingSession(){
+  const style=(fontSize:string,color:string,fontFamily:string)=>({type:'textStyle',attrs:{fontSize,color,fontFamily}});
+  const doc=formatSchema.nodeFromJSON({type:'doc',attrs:{annotations:{version:1,initializedReviewIds:['r:marked','r:reviewed']}},content:[
+    {type:'notebookFlow',content:[{type:'paragraph',content:[
+      {type:'text',text:'alpha',marks:[style('20px','#b3483a','handwriting'),{type:'correctionAnchor',attrs:{reviewId:'r',correctionId:'alpha'}},{type:'reviewAnchor',attrs:{reviewId:'r'}}]},
+      {type:'correctionPoint',attrs:{reviewId:'r',correctionId:'point'}},
+      {type:'text',text:' gap ',marks:[style('16px','#448361','serif'),{type:'bold'}]},
+      {type:'text',text:'omega',marks:[style('28px','#337ea9','sans'),{type:'correctionAnchor',attrs:{reviewId:'r',correctionId:'omega'}}]},
+    ]}]},
+    {type:'canvasRegion',attrs:{id:floatId,x:100,row:3,width:500},content:[{type:'paragraph',content:[{type:'text',text:'float',marks:[style('18px','#787774','serif')]}]}]},
+  ]});
+  const plugin=notebookObjectSelectionPlugin();
+  let state=EditorState.create({schema:formatSchema,doc,plugins:[history(),plugin,annotationEditPlugin()]});
+  const dispatch=(tr:Parameters<EditorState['apply']>[0])=>{state=state.applyTransaction(tr).state;};
+  return {get state(){return state;},plugin,dispatch,undo:()=>undo(state,dispatch),redo:()=>redo(state,dispatch)};
+}
+function textRun(doc:ProseMirrorNode,text:string){
+  let result:{node:ProseMirrorNode;from:number;to:number}|undefined;
+  doc.descendants((node,pos)=>{if(node.isText&&node.text===text)result={node,from:pos,to:pos+node.nodeSize};});
+  assert.ok(result,`missing fixture text ${text}`);return result;
+}
+function selectedPassages(s:ReturnType<typeof formattingSession>,regionIds:string[]=[]){
+  const ranges=['alpha','omega'].map(text=>{const {from,to}=textRun(s.state.doc,text);return {from,to};});
+  s.dispatch(setNotebookObjectSelection(s.state.tr,{ranges,regionIds}));
+  return ranges;
+}
+
+test('formatting ranges expand selected region contents while preserving disjoint gaps',()=>{
+  const s=formattingSession(),ranges=selectedPassages(s,[floatId,floatId,'missing']);
+  const floatPos=s.state.doc.firstChild!.nodeSize,float=s.state.doc.child(1);
+  assert.deepEqual(notebookFormattingRanges(s.state),[...ranges,{from:floatPos+1,to:floatPos+float.nodeSize-1}]);
+  assert.equal(s.state.doc.textBetween(ranges[0].to,ranges[1].from),' gap ');
+  s.dispatch(setNotebookObjectSelection(s.state.tr,{ranges,regionIds:['flow',floatId]}));
+  const expanded=notebookFormattingRanges(s.state);
+  assert.equal(expanded.length,2,'separate region contents never become one bounding-hull range');
+  assert.deepEqual(expanded[0],{from:1,to:floatPos-1});
+  assert.deepEqual(expanded[1],{from:floatPos+1,to:floatPos+float.nodeSize-1});
+});
+
+test('disjoint font changes preserve each run color/family, teacher anchors, gap and undo history',()=>{
+  const s=formattingSession(),ranges=selectedPassages(s,[floatId]),original=s.state.doc,selection=getNotebookObjectSelection(s.state),bindings=editorBindings(original);
+  const oldGap=textRun(original,' gap ').node;
+  const tr=formatNotebookObjectSelection(s.state,'textStyle',{fontSize:'24px'});
+  assert.ok(tr);assert.notEqual(tr.getMeta('addToHistory'),false);
+  s.dispatch(tr);
+  const styled=s.state.doc;
+  for(const text of ['alpha','omega','float']){
+    const previous=formatSchema.marks.textStyle.isInSet(textRun(original,text).node.marks)!;
+    const current=formatSchema.marks.textStyle.isInSet(textRun(styled,text).node.marks)!;
+    assert.deepEqual({...current.attrs},{...previous.attrs,fontSize:'24px'});
+  }
+  assert.ok(textRun(styled,' gap ').node.eq(oldGap));
+  assert.deepEqual(editorBindings(styled),bindings);
+  assert.deepEqual(getNotebookObjectSelection(s.state),selection);
+  assert.deepEqual(paintedRanges(s.state,s.plugin),ranges,'explicit passage decorations stay intact');
+  assert.equal(undoDepth(s.state),1);
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
+  assert.equal(s.redo(),true);assert.ok(s.state.doc.eq(styled));
+});
+
+test('bold toggle checks every selected text run and removes only the chosen passages',()=>{
+  const s=formattingSession();selectedPassages(s);
+  const original=s.state.doc;
+  const add=formatNotebookObjectSelection(s.state,'bold',{},true);assert.ok(add);s.dispatch(add);
+  const bold=s.state.doc;
+  for(const text of ['alpha','omega'])assert.ok(formatSchema.marks.bold.isInSet(textRun(s.state.doc,text).node.marks));
+  const remove=formatNotebookObjectSelection(s.state,'bold',{},true);assert.ok(remove);s.dispatch(remove);
+  for(const text of ['alpha','omega'])assert.equal(formatSchema.marks.bold.isInSet(textRun(s.state.doc,text).node.marks),undefined);
+  assert.ok(formatSchema.marks.bold.isInSet(textRun(s.state.doc,' gap ').node.marks));
+  assert.equal(undoDepth(s.state),2,'each toolbar action is one separate undo event');
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(bold));
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
+});
+
+test('setting one style attribute or removing a mark preserves unrelated formatting and opaque marks',()=>{
+  const s=formattingSession();selectedPassages(s);
+  const original=s.state.doc,bindings=editorBindings(original),selection=getNotebookObjectSelection(s.state);
+  const clearColor=formatNotebookObjectSelection(s.state,'textStyle',{color:null});assert.ok(clearColor);s.dispatch(clearColor);
+  for(const text of ['alpha','omega']){
+    const old=formatSchema.marks.textStyle.isInSet(textRun(original,text).node.marks)!;
+    assert.deepEqual({...formatSchema.marks.textStyle.isInSet(textRun(s.state.doc,text).node.marks)!.attrs},{...old.attrs,color:null});
+  }
+  const remove=formatNotebookObjectSelection(s.state,'textStyle',null);assert.ok(remove);s.dispatch(remove);
+  for(const text of ['alpha','omega'])assert.equal(formatSchema.marks.textStyle.isInSet(textRun(s.state.doc,text).node.marks),undefined);
+  assert.ok(textRun(s.state.doc,' gap ').node.eq(textRun(original,' gap ').node));
+  assert.deepEqual(editorBindings(s.state.doc),bindings);
+  assert.deepEqual(getNotebookObjectSelection(s.state),selection);
+});
+
+test('formatting a whole primary region does not mark or remove invisible correction atoms',()=>{
+  const s=formattingSession(),original=s.state.doc,bindings=editorBindings(original);
+  s.dispatch(setNotebookObjectSelection(s.state.tr,{ranges:[],regionIds:['flow']}));
+  const tr=formatNotebookObjectSelection(s.state,'italic',{});assert.ok(tr);s.dispatch(tr);
+  assert.deepEqual(editorBindings(s.state.doc),bindings);
+  s.state.doc.descendants(node=>{if(node.type.name==='correctionPoint')assert.deepEqual(node.marks,[]);});
+  assert.ok(textRun(s.state.doc,'float').node.eq(textRun(original,'float').node));
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
+});
+
+test('formatting no-ops and teacher-reference mark names never create document or history edits',()=>{
+  const s=formattingSession(),original=s.state.doc;
+  assert.equal(formatNotebookObjectSelection(s.state,'bold',{},true),null);
+  selectedPassages(s);
+  assert.equal(formatNotebookObjectSelection(s.state,'underline',null),null);
+  assert.equal(formatNotebookObjectSelection(s.state,'correctionAnchor',null),null);
+  assert.equal(formatNotebookObjectSelection(s.state,'reviewAnchor',{}),null);
+  assert.equal(formatNotebookObjectSelection(s.state,'missing',{}),null);
+  assert.equal(undoDepth(s.state),0);assert.ok(s.state.doc.eq(original));
+});
+
+test('an explicitly mapped selection may survive a document edit without disabling its undo event',()=>{
+  const s=formattingSession();selectedPassages(s);
+  const selected=getNotebookObjectSelection(s.state),tr=s.state.tr.insertText('new ',2);
+  const mapped=mapNotebookObjectSelection(selected,tr);
+  tr.setMeta(notebookObjectSelectionKey,mapped);s.dispatch(tr);
+  assert.deepEqual(getNotebookObjectSelection(s.state),mapped);
+  assert.equal(undoDepth(s.state),1);
+});
+
+test('typing after a formatting action has a separate undo event',()=>{
+  const s=formattingSession();selectedPassages(s);
+  const original=s.state.doc,tr=formatNotebookObjectSelection(s.state,'textStyle',{fontSize:'24px'});assert.ok(tr);s.dispatch(tr);
+  const formatted=s.state.doc;
+  s.dispatch(s.state.tr.insertText('!',textRun(s.state.doc,'alpha').to));
+  assert.equal(undoDepth(s.state),2);
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(formatted));
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
 });

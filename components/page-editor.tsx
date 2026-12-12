@@ -22,6 +22,7 @@ import CanvasSurface from './canvas-surface';
 import { CanvasRegion, CanvasDocument, NotebookFlow, NotebookDocument } from './canvas-region';
 import { ensureCanvasDocument, flattenCanvasDocument, ensureNotebookDocument, flattenNotebookDocument } from '../lib/canvas.ts';
 import { editorScale } from '../lib/editor-coordinates.ts';
+import { handleNotebookVerticalNavigation, type NotebookVerticalNavigationMemory } from '../lib/notebook-vertical-navigation.ts';
 
 export { copyPage } from '../lib/clipboard.ts';
 
@@ -121,10 +122,12 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
   const dirtyEditor = useRef<Editor | null>(null);
   const lastEmittedDocument = useRef(JSON.stringify(page.content));
   const editorRef = useRef<Editor | null>(null);
+  const verticalNavigation = useRef<NotebookVerticalNavigationMemory>({goal:null});
   const rootRef = useRef<HTMLDivElement>(null);
   const editableRef = useRef(editable);
   editableRef.current = editable;
   const [slash, setSlash] = useState<SlashMenu | null>(null);
+  const slashMenuActive = useRef(false);
   const [slashIndex, setSlashIndex] = useState(0);
   const [bindings, setBindings] = useState<EditorBinding[]>([]);
   const [announcement, setAnnouncement] = useState('');
@@ -178,6 +181,8 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
       },
       handleKeyDown(view, event) {
         if (!editableRef.current) return false;
+        if(slashMenuActive.current&&['ArrowUp','ArrowDown'].includes(event.key)){verticalNavigation.current.goal=null;return false;}
+        if(editorRef.current&&handleNotebookVerticalNavigation(editorRef.current,event,verticalNavigation.current))return true;
         return handlePlainWritingEnter(view.state, event, view.dispatch, view.composing);
       },
     },
@@ -192,6 +197,16 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     onBlur: flush,
   });
   editorRef.current = editor;
+  useEffect(()=>{
+    if(!editor)return;
+    const reset=()=>{verticalNavigation.current.goal=null;};
+    const dom=editor.view.dom,owner=dom.ownerDocument;
+    owner.addEventListener('pointerdown',reset,true);
+    dom.addEventListener('notebook:caret-activated',reset);
+    dom.addEventListener('compositionstart',reset);
+    dom.addEventListener('blur',reset);
+    return()=>{owner.removeEventListener('pointerdown',reset,true);dom.removeEventListener('notebook:caret-activated',reset);dom.removeEventListener('compositionstart',reset);dom.removeEventListener('blur',reset);};
+  },[editor]);
   useEffect(()=>{onEditor?.(editor);return()=>onEditor?.(null);},[editor,onEditor]);
 
   useEffect(() => {
@@ -297,6 +312,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     { name: 'Quote', hint: '> + space', icon: Quote, run: (e: Editor) => e.chain().focus().toggleBlockquote().run() },
   ], []);
   const filteredCommands = commands.filter(command => !slash?.query || command.name.toLowerCase().includes(slash.query));
+  slashMenuActive.current=!!slash&&filteredCommands.length>0;
   useEffect(() => { setSlashIndex(0); }, [slash?.query]);
 
   const runSlash = useCallback((index: number) => {

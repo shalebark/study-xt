@@ -3,15 +3,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
+import type { Mark as PMMark } from '@tiptap/pm/model';
 import { Bold, Italic, Underline, Strikethrough, Highlighter, Copy, Scissors, Clipboard, Check, ScanText, ChevronDown } from 'lucide-react';
 import { clipboardContents, writeClipboard } from '../lib/clipboard.ts';
 import { documentText, type Page, type Review } from '../lib/model.ts';
 import { markForReview, type PendingReviewTarget } from '../lib/store.ts';
 import { pendingPassageCovered } from '../lib/review-coverage.ts';
+import { getNotebookObjectSelection, notebookFormattingRanges, formatNotebookObjectSelection } from '../lib/notebook-object-selection.ts';
 import { COLOR_PALETTE, PENCIL_COLORS, FONT_FAMILIES, FONT_SIZES, floatingPosition, isFontFamily, isTextColor, sameEditorSelection, selectionDocumentRange } from '../lib/editor-formatting.ts';
 
 type Anchor = { left: number; right: number; top: number; bottom: number };
-type SelectionState = { from: number; to: number; anchor: Anchor; active: string; color: string; fontSize: string; fontFamily: string; highlight: string; underlineColor:string; strikeColor:string };
+type SelectionState = { from: number; to: number; object?:boolean; anchor: Anchor; active: string; color: string; fontSize: string; fontFamily: string; highlight: string; underlineColor:string; strikeColor:string };
 type ContextState = { left: number; top: number };
 
 export interface EditorMenusProps {
@@ -29,6 +31,26 @@ function paletteLabel(kind:string | null) {
 
 function notice(message: string, error = false) {
   window.dispatchEvent(new CustomEvent('notebook:notice', { detail: { message, error } }));
+}
+
+function objectSelectionAppearance(editor:Editor,ranges:{from:number;to:number}[]):ReturnType<typeof selectionAppearance>{
+  const samples:{marks:readonly PMMark[];from:number}[]=[];
+  for(const range of ranges)editor.state.doc.nodesBetween(range.from,range.to,(node,pos)=>{if(node.isText)samples.push({marks:node.marks,from:Math.max(pos,range.from)});});
+  const common=(name:string,key:string,fallback:string)=>{
+    const values=samples.map(sample=>{
+      const value=sample.marks.find(mark=>mark.type.name===name)?.attrs[key];
+      if(value!=null)return value;
+      if(name==='textStyle'&&key==='fontSize'){
+        const location=editor.view.domAtPos(sample.from),element=location.node instanceof Element?location.node:location.node.parentElement;
+        return element?getComputedStyle(element).fontSize:'16px';
+      }
+      return fallback;
+    });
+    return values.length&&values.every(value=>value===values[0])?String(values[0]):fallback;
+  };
+  return {active:['bold','italic','underline','strike','highlight'].filter(name=>samples.length&&samples.every(sample=>sample.marks.some(mark=>mark.type.name===name))).join('|'),
+    color:common('textStyle','color','#4e4d47'),fontSize:common('textStyle','fontSize',''),fontFamily:common('textStyle','fontFamily','handwriting'),
+    highlight:common('highlight','color','#fff2a8'),underlineColor:common('underline','color',PENCIL_COLORS[0].underline),strikeColor:common('strike','color',PENCIL_COLORS[0].strike)};
 }
 
 function selectionAppearance(editor: Editor): Pick<SelectionState, 'active' | 'color' | 'fontSize' | 'fontFamily' | 'highlight' | 'underlineColor' | 'strikeColor'> {
@@ -88,6 +110,16 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
     const native = window.getSelection();
     const focusedMenu = formatMenu.current?.contains(document.activeElement) || contextMenu.current?.contains(document.activeElement);
     if (focusedMenu) return;
+    const objects=getNotebookObjectSelection(editor.state),ranges=notebookFormattingRanges(editor.state);
+    if(editableRef.current&&ranges.length&&(objects.ranges.length||objects.regionIds.length)&&
+      (editor.view.dom.contains(document.activeElement)||document.activeElement===editor.view.dom.closest('.notebook-viewport'))){
+      const first=ranges[0],last=ranges[ranges.length-1];
+      const boxes=ranges.flatMap(range=>[editor.view.coordsAtPos(range.from),editor.view.coordsAtPos(range.to)]);
+      const next:SelectionState={from:first.from,to:last.to,object:true,
+        anchor:{left:Math.min(...boxes.map(box=>box.left)),right:Math.max(...boxes.map(box=>box.right)),top:Math.min(...boxes.map(box=>box.top)),bottom:Math.max(...boxes.map(box=>box.bottom))},
+        ...objectSelectionAppearance(editor,ranges)};
+      selectionRef.current=next;setSelection(previous=>JSON.stringify(previous)===JSON.stringify(next)?previous:next);return;
+    }
     // A browser can retain its text range after a drawer/button takes focus.
     // That retained range must not reopen formatting over another surface.
     if (editableRef.current && !editor.view.dom.contains(document.activeElement)) {
@@ -117,6 +149,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
   const restoreSelection = useCallback(() => {
     if (!editor || editor.isDestroyed) return false;
     const range = selectionRef.current;
+    if(range?.object){editor.view.dom.closest<HTMLElement>('.notebook-viewport')?.focus({preventScroll:true});return true;}
     // Re-setting an unchanged caret clears stored marks for upcoming writing.
     if (range && !sameEditorSelection(range, editor.state.selection)) editor.chain().focus(undefined, {scrollIntoView:false}).setTextSelection({ from: range.from, to: range.to }).run();
     else editor.commands.focus(undefined, {scrollIntoView:false});
@@ -131,6 +164,11 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
     // The editable document and its original review records are the authority.
     // Synthetic combined reviews would replace persistent annotation IDs.
     const visiblePage = { ...page, content };
+    const objects=notebookFormattingRanges(editor.state);
+    if(objects.length){
+      const parts=objects.map(range=>clipboardContents(visiblePage,withCorrections,selectionDocumentRange(editor.state.doc,range.from,range.to)));
+      return {text:parts.map(part=>part.text).join('\n'),html:parts.map(part=>part.html).join('<br>')};
+    }
     return clipboardContents(visiblePage, withCorrections, range);
   }, [editor, page, flush]);
   const payloadRef = useRef(payload);
@@ -147,6 +185,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
 
   const cut = useCallback(async () => {
     if (!editor || !editable || !selectionRef.current) return;
+    if(selectionRef.current.object)return;
     try {
       restoreSelection();
       const original = editor.state.doc;
@@ -161,6 +200,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
 
   const paste = useCallback(async () => {
     if (!editor || !editable) return;
+    if(selectionRef.current?.object)return;
     try {
       restoreSelection();
       const original = editor.state.doc;
@@ -189,6 +229,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
 
   const mark = useCallback(async () => {
     if (!editor || !editable || !selectionRef.current || marking) return;
+    if(selectionRef.current.object)return;
     setMarking(true);
     try {
       restoreSelection(); flush();
@@ -206,15 +247,20 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
     finally { setMarking(false); }
   }, [editor, editable, marking, restoreSelection, flush, page, pendingReviewTargets]);
 
-  const format = useCallback((action: (current: Editor) => void) => {
+  const format = useCallback((action: (current: Editor) => void, objectMark?:{name:string;attrs:Record<string,unknown>|null;toggle?:boolean}) => {
     if (!editor || !editable || !selectionRef.current) return;
     const focused = document.activeElement instanceof HTMLElement && formatMenu.current?.contains(document.activeElement) ? document.activeElement : null;
     const returnFocus = focused && paletteMenu.current?.contains(focused)
       ? formatMenu.current?.querySelector<HTMLButtonElement>(`[aria-label="${paletteLabel(colorMenu)}"]`) : focused;
-    restoreSelection(); action(editor); flush();
+    if(selectionRef.current.object){
+      if(!objectMark)return;
+      const tr=formatNotebookObjectSelection(editor.state,objectMark.name,objectMark.attrs,objectMark.toggle);
+      if(tr)editor.view.dispatch(tr);
+    }else{restoreSelection(); action(editor);}
+    flush();
     const current = selectionRef.current;
     if (current) {
-      const next = { ...current, ...selectionAppearance(editor) };
+      const next = { ...current, ...(current.object?objectSelectionAppearance(editor,notebookFormattingRanges(editor.state)):selectionAppearance(editor)) };
       selectionRef.current = next; setSelection(next);
     }
     scheduleSelection();
@@ -271,7 +317,11 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
       event.preventDefault();
       pointerSelecting.current = false;
       const { from, to, empty } = editor.state.selection;
-      if (!empty) {
+      const objects=notebookFormattingRanges(editor.state);
+      if(objects.length){
+        const start=editor.view.coordsAtPos(objects[0].from),end=editor.view.coordsAtPos(objects[objects.length-1].to);
+        selectionRef.current={from:objects[0].from,to:objects[objects.length-1].to,object:true,anchor:{left:start.left,right:end.right,top:start.top,bottom:end.bottom},...objectSelectionAppearance(editor,objects)};
+      }else if (!empty) {
         const start = editor.view.coordsAtPos(from), end = editor.view.coordsAtPos(to);
         selectionRef.current = { from, to, anchor: { left: start.left, right: end.right, top: start.top, bottom: end.bottom }, ...selectionAppearance(editor) };
       } else selectionRef.current = null;
@@ -293,6 +343,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
       catch (error) { notice(error instanceof Error ? error.message : 'Copy failed.', true); }
     };
     const onCut = (event: ClipboardEvent) => {
+      if(notebookFormattingRanges(editor.state).length){event.preventDefault();return;}
       if (!editableRef.current || editor.state.selection.empty || !event.clipboardData) return;
       event.preventDefault();
       try {
@@ -317,7 +368,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
       dismissedSelection.current = `${editor.state.selection.from}:${editor.state.selection.to}`;
       setHover(null); setContext(null); setSelection(null); setColorMenu(null); selectionRef.current = null;
     };
-    const onEditorLayout = () => { setHover(null); dismissOutside(); };
+    const onEditorLayout = () => { setHover(null); if(notebookFormattingRanges(editor.state).length){dismissedSelection.current=null;scheduleSelection();}else dismissOutside(); };
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('notebook:caret-activated', onCaretActivated);
     dom.addEventListener('pointermove', onHover);
@@ -398,7 +449,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
   }
   const active = (name: string) => selection?.active.split('|').includes(name) ?? false;
   const hasSelection = !!selectionRef.current && selectionRef.current.to > selectionRef.current.from;
-  const alreadyPending = hasSelection && selectionAlreadyPending();
+  const alreadyPending = hasSelection && !selectionRef.current?.object && selectionAlreadyPending();
   const menus = <>
     {hover && !selection && !context && <div className="text-style-hint" role="tooltip" style={{ left: hover.left, top: hover.top }}>{hover.label}</div>}
     {selection && editable && !context && <div ref={formatMenu} className="selection-format-menu" role="toolbar" aria-label="Format writing" aria-orientation="horizontal" style={{ position: 'fixed', ...formatPosition }} onKeyDown={event => {
@@ -414,15 +465,15 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
       const next = event.key === 'ArrowRight' ? (index + 1) % controls.length : event.key === 'ArrowLeft' ? (index - 1 + controls.length) % controls.length : event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1 : -1;
       if (next >= 0 && controls.length) { event.preventDefault(); event.stopPropagation(); controls[next]?.focus({ preventScroll: true }); }
     }}>
-      <button type="button" className="format-toggle" aria-label="Bold" title="Bold" aria-pressed={active('bold')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleBold(); })}><Bold size={16} /></button>
-      <button type="button" className="format-toggle" aria-label="Italic" title="Italic" aria-pressed={active('italic')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleItalic(); })}><Italic size={16} /></button>
+      <button type="button" className="format-toggle" aria-label="Bold" title="Bold" aria-pressed={active('bold')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleBold(); },{name:'bold',attrs:{},toggle:true})}><Bold size={16} /></button>
+      <button type="button" className="format-toggle" aria-label="Italic" title="Italic" aria-pressed={active('italic')} onMouseDown={event => event.preventDefault()} onClick={() => format(current => { current.commands.toggleItalic(); },{name:'italic',attrs:{},toggle:true})}><Italic size={16} /></button>
       <button type="button" className="format-toggle format-color-trigger" style={{ color:active('underline') ? selection.underlineColor : undefined }} aria-label="Underline" title="Underline" aria-pressed={active('underline')} onMouseDown={event => event.preventDefault()} aria-haspopup="menu" aria-expanded={colorMenu === 'underline'} onClick={() => setColorMenu(menu => menu === 'underline' ? null : 'underline')}><Underline size={16} /><ChevronDown size={10} /></button>
       <button type="button" className="format-toggle format-color-trigger" style={{ color:active('strike') ? selection.strikeColor : undefined }} aria-label="Strikethrough" title="Strikethrough" aria-pressed={active('strike')} onMouseDown={event => event.preventDefault()} aria-haspopup="menu" aria-expanded={colorMenu === 'strike'} onClick={() => setColorMenu(menu => menu === 'strike' ? null : 'strike')}><Strikethrough size={16} /><ChevronDown size={10} /></button>
       <button type="button" className="format-color-trigger" aria-label="Text color" title="Text color" aria-haspopup="menu" aria-expanded={colorMenu === 'text'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'text' ? null : 'text')}><span style={{ color: selection.color }}>A</span><ChevronDown size={10} /></button>
-      <select className="format-family-select" aria-label="Font family" value={selection.fontFamily} onChange={event => { const value = event.currentTarget.value; if (isFontFamily(value)) format(current => { current.commands.setMark('textStyle', { fontFamily: value }); }); }}>{FONT_FAMILIES.map(family => <option key={family.value} value={family.value}>{family.name}</option>)}</select>
-      <select className="format-size-select" aria-label="Font size" value={selection.fontSize} onChange={event => { const value = event.currentTarget.value || null; format(current => { current.commands.setMark('textStyle', { fontSize: value }); }); }}><option value="">Size</option>{FONT_SIZES.map(size => <option key={size} value={size}>{size.slice(0, -2)}</option>)}</select>
+      <select className="format-family-select" aria-label="Font family" value={selection.fontFamily} onChange={event => { const value = event.currentTarget.value; if (isFontFamily(value)) format(current => { current.commands.setMark('textStyle', { fontFamily: value }); },{name:'textStyle',attrs:{fontFamily:value}}); }}>{FONT_FAMILIES.map(family => <option key={family.value} value={family.value}>{family.name}</option>)}</select>
+      <select className="format-size-select" aria-label="Font size" value={selection.fontSize} onChange={event => { const value = event.currentTarget.value || null; format(current => { current.commands.setMark('textStyle', { fontSize: value }); },{name:'textStyle',attrs:{fontSize:value}}); }}><option value="">Size</option>{FONT_SIZES.map(size => <option key={size} value={size}>{size.slice(0, -2)}</option>)}</select>
       <button type="button" className="format-color-trigger" aria-label="Highlight color" title="Highlight selected text" aria-haspopup="menu" aria-expanded={colorMenu === 'highlight'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'highlight' ? null : 'highlight')}><Highlighter size={16} /><ChevronDown size={10} /></button>
-      <button type="button" className="selection-review-action" disabled={marking || !hasSelection || alreadyPending} onMouseDown={event => event.preventDefault()} onClick={() => void mark()}><Check size={15} />{marking ? 'Saving…' : alreadyPending ? 'Already marked' : 'Mark for review'}</button>
+      <button type="button" className="selection-review-action" disabled={marking || !hasSelection || alreadyPending || selection?.object} onMouseDown={event => event.preventDefault()} onClick={() => void mark()}><Check size={15} />{marking ? 'Saving…' : alreadyPending ? 'Already marked' : 'Mark for review'}</button>
       {colorMenu && <div ref={paletteMenu} className="format-color-palette" role="menu" aria-label={`${paletteLabel(colorMenu)} options`} onKeyDown={event => {
         if (!paletteMenu.current) return;
         const options = Array.from(paletteMenu.current.querySelectorAll<HTMLButtonElement>('button'));
@@ -437,13 +488,13 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
           const { value } = option;
           const mark = colorMenu === 'underline' ? 'underline' : colorMenu === 'strike' ? 'strike' : 'highlight';
           const currentColor = mark === 'underline' ? selection.underlineColor : mark === 'strike' ? selection.strikeColor : selection.highlight;
-          const checked = colorMenu === 'text' ? value ? selection.color === value : !editor?.getAttributes('textStyle').color : value ? active(mark) && currentColor === value : !active(mark);
+          const checked = colorMenu === 'text' ? value ? selection.color === value : selection.color === '#4e4d47' : value ? active(mark) && currentColor === value : !active(mark);
           return <button type="button" className="format-palette-option" role="menuitemradio" aria-checked={checked} aria-label={`${option.name} ${colorMenu}`} key={option.name} onMouseDown={event => event.preventDefault()} onClick={() => {
             const kind = colorMenu;
             format(current => {
               if (kind === 'text') current.commands.setMark('textStyle', { color:value });
               else if (kind) { const type = kind === 'highlight' ? 'highlight' : kind === 'underline' ? 'underline' : 'strike'; if (value) current.commands.setMark(type,{ color:value }); else current.commands.unsetMark(type); }
-            });
+            },{name:kind==='text'?'textStyle':kind==='underline'?'underline':kind==='strike'?'strike':'highlight',attrs:kind==='text'?{color:value}:value?{color:value}:null});
             setColorMenu(null);
           }}><span className="format-palette-swatch" style={colorMenu === 'highlight' ? { backgroundColor:value || 'transparent' } : { color:value || 'inherit' }}>{colorMenu === 'underline' ? 'U' : colorMenu === 'strike' ? 'S' : 'A'}</span><span>{option.name}</span></button>;
         })}
@@ -452,11 +503,11 @@ export default function EditorMenus({ editor, page, flush, allowEditing, pending
     {context && <div ref={contextMenu} className="editor-context-menu" role="menu" aria-label="Writing actions" onKeyDown={menuKey} style={{ position: 'fixed', ...contextPosition }}>
       <button type="button" className="editor-context-item" role="menuitem" onClick={() => void copy(true)}><Copy size={15} /><span>Copy</span><small className="editor-menu-shortcut">Ctrl/⌘ C</small></button>
       <button type="button" className="editor-context-item" role="menuitem" onClick={() => void copy(false)}><Copy size={15} /><span>Copy without corrections</span></button>
-      <button type="button" className="editor-context-item" role="menuitem" disabled={!editable || !hasSelection} onClick={() => void cut()}><Scissors size={15} /><span>Cut</span><small className="editor-menu-shortcut">Ctrl/⌘ X</small></button>
-      <button type="button" className="editor-context-item" role="menuitem" disabled={!editable} onClick={() => void paste()}><Clipboard size={15} /><span>Paste</span><small className="editor-menu-shortcut">Ctrl/⌘ V</small></button>
+      <button type="button" className="editor-context-item" role="menuitem" disabled={!editable || !hasSelection || selectionRef.current?.object} onClick={() => void cut()}><Scissors size={15} /><span>Cut</span><small className="editor-menu-shortcut">Ctrl/⌘ X</small></button>
+      <button type="button" className="editor-context-item" role="menuitem" disabled={!editable || selectionRef.current?.object} onClick={() => void paste()}><Clipboard size={15} /><span>Paste</span><small className="editor-menu-shortcut">Ctrl/⌘ V</small></button>
       <button type="button" className="editor-context-item" role="menuitem" onClick={() => { editor?.chain().focus(undefined, {scrollIntoView:false}).selectAll().run(); setContext(null); scheduleSelection(); }}><ScanText size={15} /><span>Select all</span><small className="editor-menu-shortcut">Ctrl/⌘ A</small></button>
       <hr />
-      {editable && hasSelection && <button type="button" className="editor-context-item" role="menuitem" disabled={marking || alreadyPending} onClick={() => void mark()}><Check size={15} /><span>{marking ? 'Saving…' : alreadyPending ? 'Already marked' : 'Mark for review'}</span></button>}
+      {editable && hasSelection && <button type="button" className="editor-context-item" role="menuitem" disabled={marking || alreadyPending || selectionRef.current?.object} onClick={() => void mark()}><Check size={15} /><span>{marking ? 'Saving…' : alreadyPending ? 'Already marked' : 'Mark for review'}</span></button>}
     </div>}
   </>;
   return portalHost ? createPortal(menus,portalHost) : menus;
