@@ -13,8 +13,10 @@ interface VisualRow {
   top: number;
   bottom: number;
   position: number;
+  continuationDistance: number;
 }
 
+const rightContinuationWorldPixels = 48;
 const excluded = '[contenteditable="false"],[aria-hidden="true"],[data-correction-overlay],.review-selection-check,.correction-point,.ProseMirror-widget,button,input,textarea,select';
 const textBlocks = 'p,h1,h2,h3,pre';
 const finiteRect = (rect: DOMRect | DOMRectReadOnly) => [rect.left, rect.right, rect.top, rect.bottom].every(Number.isFinite) && rect.height > 0;
@@ -87,7 +89,7 @@ export function notebookWritingContinuationHit(editor: Editor, clientX: number, 
         try { position = editor.view.posAtDOM(node, end); } catch { continue; }
         if (!Number.isInteger(position) || position < 0 || position > editor.state.doc.content.size) continue;
         const previous = rowMap.get(row);
-        if (!previous) rowMap.set(row, { region, left: rect.left, right: rect.right, top, bottom: top + pitch, position });
+        if (!previous) rowMap.set(row, { region, left: rect.left, right: rect.right, top, bottom: top + pitch, position, continuationDistance: rightContinuationWorldPixels * scale });
         else {
           previous.left = Math.min(previous.left, rect.left);
           if (rect.right > previous.right || (rect.right === previous.right && position > previous.position)) {
@@ -99,7 +101,9 @@ export function notebookWritingContinuationHit(editor: Editor, clientX: number, 
     for (const blockRows of blocks.values()) rows.push(...blockRows.values());
   }
 
-  const matching = rows.filter(row => clientX >= row.right && clientY >= row.top && clientY < row.bottom);
+  // Nearby whitespace continues writing; farther blank space remains available
+  // for an independent text section, even inside a full-width existing region.
+  const matching = rows.filter(row => clientX >= row.right && clientX - row.right <= row.continuationDistance && clientY >= row.top && clientY < row.bottom);
   matching.sort((a, b) => Number(b.region === preferredRegion) - Number(a.region === preferredRegion)
     || clientX - a.right - (clientX - b.right)
     || Math.abs(clientY - (a.top + a.bottom) / 2) - Math.abs(clientY - (b.top + b.bottom) / 2));

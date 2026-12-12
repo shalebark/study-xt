@@ -104,8 +104,9 @@ function layout(definitions:Region[],zoom=1){
 test('right-side whitespace continues the visual row while lower blank rows stay available',()=>{
   const f=layout([{paragraphs:[{top:0,runs:[{text:'hello',x:20}]}]}]);
   const before=JSON.stringify(f.doc.toJSON());
-  assert.equal(f.hit(200,15)?.position,7);
-  assert.equal(f.hit(200,15)?.region,f.regions[0]);
+  assert.equal(f.hit(90,15)?.position,7);
+  assert.equal(f.hit(90,15)?.region,f.regions[0]);
+  assert.equal(f.hit(200,15),null,'farther same-row blank paper remains available for a section');
   assert.equal(f.hit(40,15),null,'inside ink is the native hit path');
   assert.equal(f.hit(200,30),null,'the next ruled row is not part of this line');
   assert.equal(f.hit(200,200),null,'primary min-height must not absorb blank rows');
@@ -114,52 +115,64 @@ test('right-side whitespace continues the visual row while lower blank rows stay
 
 test('soft-wrapped text has an independent ProseMirror endpoint on each visual row',()=>{
   const f=layout([{paragraphs:[{top:0,runs:[{text:'abcdEFGH',x:20,wrap:4}]}]}]);
-  assert.equal(f.hit(200,15)?.position,6);
-  assert.equal(f.hit(200,45)?.position,10);
+  assert.equal(f.hit(80,15)?.position,6);
+  assert.equal(f.hit(80,45)?.position,10);
   assert.equal(f.hit(200,75),null);
 });
 
 test('hardBreak lines continue before their separator rather than at the paragraph end',()=>{
   const f=layout([{paragraphs:[{top:0,runs:[{text:'one',x:20},{br:true},{text:'two',x:20,y:30}]}]}]);
-  assert.equal(f.hit(200,15)?.position,5);
-  assert.equal(f.hit(200,45)?.position,9);
+  assert.equal(f.hit(70,15)?.position,5);
+  assert.equal(f.hit(70,45)?.position,9);
 });
 
 test('mixed font runs form one complete row rather than treating an earlier fragment as its end',()=>{
   const f=layout([{paragraphs:[{top:0,runs:[{text:'ab',x:10},{text:'CD',x:30,glyphHeight:28,glyphTop:1}]}]}]);
-  assert.equal(f.hit(200,15)?.position,6);
+  assert.equal(f.hit(70,15)?.position,6);
   assert.equal(f.hit(35,15),null,'later ink on the same row cannot be ignored');
+  assert.equal(f.hit(200,15,0),null,'preferred mixed-style rows cannot claim distant blank paper');
 });
 
 test('zoom changes client bands once while preserving wrapped Unicode caret offsets',()=>{
   for(const zoom of [.5,1,1.75,2]){
     const f=layout([{paragraphs:[{top:0,runs:[{text:'日本語😀xyz',x:20,wrap:3}]}]}],zoom);
-    assert.equal(f.hit(200,15)?.position,5);
-    assert.equal(f.hit(200,45)?.position,9,'endpoint must include both UTF-16 units of emoji');
-    assert.equal(f.hit(200,75)?.position,10);
+    assert.equal(f.hit(70,15)?.position,5);
+    assert.equal(f.hit(70,45)?.position,9,'endpoint must include both UTF-16 units of emoji');
+    assert.equal(f.hit(70,75)?.position,10);
     assert.equal(f.hit(200,105),null);
   }
 });
 
 test('an empty primary flow never overrides an occupied floating row',()=>{
   const f=layout([{paragraphs:[{top:0,runs:[]}]},{paragraphs:[{top:60,runs:[{text:'float',x:80}]}]}]);
-  const hit=f.hit(200,75,0);
+  const hit=f.hit(150,75,0);
   assert.equal(hit?.region,f.regions[1]);
   assert.equal(hit?.position,f.doc.firstChild!.nodeSize+2+5);
   assert.equal(f.hit(200,105,0),null);
+  assert.equal(f.hit(200,75,1),null,'a preferred floating region cannot absorb distant same-row clicks');
 });
 
 test('overlapping rows prefer the explicit floating region, otherwise the nearest left endpoint',()=>{
-  const f=layout([{paragraphs:[{top:60,runs:[{text:'main',x:10}]}]},{paragraphs:[{top:60,runs:[{text:'float',x:80}]}]}]);
-  assert.equal(f.hit(200,75)?.region,f.regions[1]);
-  assert.equal(f.hit(200,75,1)?.region,f.regions[1]);
-  assert.equal(f.hit(200,75,0)?.region,f.regions[0]);
-  assert.equal(f.hit(70,75)?.region,f.regions[0],'a line beginning to the right is not a continuation candidate');
+  const f=layout([{paragraphs:[{top:60,runs:[{text:'main',x:70}]}]},{paragraphs:[{top:60,runs:[{text:'float',x:80}]}]}]);
+  assert.equal(f.hit(150,75)?.region,f.regions[1]);
+  assert.equal(f.hit(150,75,1)?.region,f.regions[1]);
+  assert.equal(f.hit(150,75,0)?.region,f.regions[0]);
+  assert.equal(f.hit(120,75)?.region,f.regions[0],'a line ending to the right is not a continuation candidate');
+  assert.equal(f.hit(200,75,1),null);
+});
+
+test('the 48 world-pixel continuation band scales once and never expands for a preferred region',()=>{
+  for(const zoom of [.5,1,1.75,2]){
+    const f=layout([{paragraphs:[{top:0,runs:[{text:'hello',x:20}]}]}],zoom);
+    assert.equal(f.hit(118,15)?.position,7,'the 48px boundary continues the original row');
+    assert.equal(f.hit(119,15),null,'one world pixel beyond the band allows new placement');
+    assert.equal(f.hit(119,15,0),null,'preferred-region priority cannot bypass the distance limit');
+  }
 });
 
 test('teacher controls and hidden content cannot create continuation targets',()=>{
   const f=layout([{paragraphs:[{top:0,runs:[{text:'main',x:10},{text:'teacher label',x:10,y:30,excluded:true},{text:'hidden',x:10,y:60,hidden:true}]}]}]);
-  assert.equal(f.hit(200,15)?.position,6);
+  assert.equal(f.hit(70,15)?.position,6);
   assert.equal(f.hit(200,45),null);
   assert.equal(f.hit(200,75),null);
 });

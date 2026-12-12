@@ -253,6 +253,8 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
           editor.view.focus();
           return;
         }
+        // Shift-click extends native selection instead of placing writing.
+        if(event.shiftKey){setSelected(null);return;}
         begin(event,'place');
       }
       return;
