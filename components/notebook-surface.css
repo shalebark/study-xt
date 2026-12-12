@@ -296,8 +296,7 @@
 }
 .notebook-writing-grip { top:0; left:-26px; width:24px; height:24px; cursor:grab; }
 .notebook-writing-grip:active,.notebook-floating-frame.is-moving>.notebook-writing-grip { cursor:grabbing; }
-.notebook-writing-grip:hover,.notebook-writing-grip:focus-visible { background:#fffef9e8; }
-.notebook-writing-grip svg { width:16px; height:16px; stroke-width:1.4; }
+.notebook-writing-grip:focus-visible { background:#fffef9e8; }
 .notebook-writing-resize { right:-10px; bottom:-10px; width:20px; height:20px; cursor:nwse-resize; }
 .notebook-writing-resize::after {
   content:"";

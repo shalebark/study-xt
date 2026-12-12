@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import type { Editor } from '@tiptap/react';
 import { closeHistory } from '@tiptap/pm/history';
 import { TextSelection } from '@tiptap/pm/state';
-import { Hand, MousePointer2, Type, GripVertical, Square, Minus, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
+import { Hand, MousePointer2, Type, Square, Minus, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
 import { canvasMetadata, ROW_HEIGHT, MAX_CANVAS_ROWS, MAX_CANVAS_REGIONS, MAX_CANVAS_RECTANGLES, type CanvasRectangle, type CanvasRegionAttributes } from '../lib/canvas.ts';
 import { notebookToolShortcut } from '../lib/notebook-shortcuts.ts';
 import { notebookWritingContinuationHit } from '../lib/notebook-writing-hit.ts';
@@ -336,7 +336,7 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
               const r=writingPreview?.id===region.id?{...region,...writingPreview}:region;
               const x=storedXToPaperX(r.x,geometry.bodyWidth);
               return <div key={r.id} data-floating-writing={r.id} data-at-edge={x<28?"true":undefined} className={`notebook-floating-frame${selected===r.id?' is-selected':''}${hoveredWriting===r.id?' is-hovered':''}${writingPreview?.id===r.id?' is-moving':''}`} style={{left:geometry.bodyX+x,top:geometry.bodyY+r.row*ROW_HEIGHT,width:storedXToPaperX(r.width,geometry.bodyWidth),height:r.height}}>
-                <button type="button" className="notebook-writing-grip" aria-label={`Move writing ${index+1}`} title="Drag writing" onPointerDown={event=>begin(event,'move-writing',undefined,region)}><GripVertical size={16}/></button>
+                <button type="button" className="notebook-writing-grip" aria-label={`Move writing ${index+1}`} title="Drag writing" onPointerDown={event=>begin(event,'move-writing',undefined,region)}/>
                 <button type="button" className="notebook-writing-resize" aria-label={`Resize writing ${index+1}`} title="Change wrapping width" onPointerDown={event=>begin(event,'resize-writing',undefined,region)}/>
               </div>;
             })}
