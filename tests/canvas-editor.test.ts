@@ -4,16 +4,18 @@ import { getSchema } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { Fragment, Slice } from '@tiptap/pm/model';
 import { AllSelection, EditorState, TextSelection, type Transaction } from '@tiptap/pm/state';
-import { history, undo, redo } from '@tiptap/pm/history';
-import { CanvasDocument, CanvasRegion, canvasRegionIdentityPlugin } from '../components/canvas-region.ts';
+import { closeHistory, history, undo, redo } from '@tiptap/pm/history';
+import { CanvasDocument, CanvasRegion, NotebookDocument, NotebookFlow, canvasRegionIdentityPlugin } from '../components/canvas-region.ts';
 import { ensureCanvasDocument, validateCanvasDocument } from '../lib/canvas.ts';
 import { documentText, textDocument } from '../lib/model.ts';
+import { AnnotationDocument, CorrectionAnchor, CorrectionPoint, ReviewAnchor, annotationEditPlugin, editorBindings } from '../lib/annotation-editor.ts';
+import { handlePlainWritingEnter } from '../lib/plain-writing.ts';
 
 const firstId='a0000000-0000-4000-8000-000000000001';
 const schema=getSchema([StarterKit.configure({document:false,trailingNode:false}),CanvasDocument,CanvasRegion]);
 const initial=()=>schema.nodeFromJSON(ensureCanvasDocument(textDocument('before'),{regionId:firstId}));
-function session(doc=initial()) {
- let state=EditorState.create({schema,doc,plugins:[history(),canvasRegionIdentityPlugin()]});
+function session(doc=initial(),annotations=false) {
+ let state=EditorState.create({schema:doc.type.schema,doc,plugins:[history(),canvasRegionIdentityPlugin(),...(annotations?[annotationEditPlugin()]:[])]});
  const dispatch=(tr:Transaction)=>{state=state.applyTransaction(tr).state;};
  return {get state(){return state;},dispatch,undo:()=>undo(state,dispatch),redo:()=>redo(state,dispatch)};
 }
@@ -86,4 +88,129 @@ test('identity normalization stays inactive in the ordinary notebook schema',()=
  assert.equal(result.transactions.length,1);
  assert.equal(documentText(state.doc.toJSON()),'ordinary!');
  assert.equal(state.doc.firstChild!.type.name,'paragraph');
+});
+
+const notebookSchema=getSchema([
+ StarterKit.configure({document:false,trailingNode:false}),NotebookDocument,NotebookFlow,CanvasRegion,
+ AnnotationDocument,CorrectionAnchor,ReviewAnchor,CorrectionPoint,
+]);
+function notebookInitial(annotated=false){
+ const marks=annotated?[{type:'reviewAnchor',attrs:{reviewId:'r'}},{type:'correctionAnchor',attrs:{reviewId:'r',correctionId:'c'}}]:undefined;
+ return notebookSchema.nodeFromJSON({type:'doc',attrs:{canvas:{version:2,rectangles:[]},...(annotated?{annotations:{version:1,initializedReviewIds:['r:marked','r:reviewed']}}:{})},content:[
+  {type:'notebookFlow',content:[{type:'paragraph',content:[{type:'text',text:'main',marks}]}]},
+  {type:'canvasRegion',attrs:{id:firstId,x:250,row:4,width:500},content:[{type:'paragraph',content:[{type:'text',text:'floating',marks},...(annotated?[{type:'correctionPoint',attrs:{reviewId:'r',correctionId:'point'}}]:[])]}]},
+ ]});
+}
+const assertNotebook=(doc:EditorState['doc'])=>{
+ assert.doesNotThrow(()=>doc.check());
+ assert.equal(doc.firstChild!.type.name,'notebookFlow');
+ for(let index=1;index<doc.childCount;index++)assert.equal(doc.child(index).type.name,'canvasRegion');
+};
+
+test('notebook schema keeps primary writing first and prevents nested floating containers',()=>{
+ const doc=notebookInitial(),flow=doc.firstChild!,floating=doc.child(1);
+ assertNotebook(doc);
+ assert.equal(notebookSchema.topNodeType.validContent(Fragment.fromArray([floating,flow])),false);
+ assert.equal(notebookSchema.topNodeType.validContent(Fragment.from(flow.firstChild!)),false);
+ assert.equal(flow.type.validContent(Fragment.from(floating)),false);
+ assert.equal(floating.type.validContent(Fragment.from(floating)),false);
+ assert.equal(floating.type.validContent(Fragment.from(flow)),false);
+ assert.equal(flow.type.spec.selectable,false);
+});
+
+test('clearing primary and floating writing restores one empty primary flow with native undo/redo',()=>{
+ const s=session(notebookInitial()),original=s.state.doc;
+ s.dispatch(s.state.tr.setSelection(new AllSelection(s.state.doc)).deleteSelection());
+ const cleared=s.state.doc;
+ assertNotebook(cleared);
+ assert.equal(cleared.childCount,1);
+ assert.equal(documentText(cleared.toJSON()),'');
+ assert.equal(cleared.firstChild!.attrs.id,undefined);
+ assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
+ assert.equal(s.redo(),true);assert.ok(s.state.doc.eq(cleared));assertNotebook(s.state.doc);
+});
+
+test('whole-notebook prose paste fills the primary flow without creating floating containers',()=>{
+ const s=session(notebookInitial()),original=s.state.doc;
+ const blocks=['New main writing','日本語'].map(text=>notebookSchema.nodes.paragraph.create(null,notebookSchema.text(text)));
+ s.dispatch(s.state.tr.setSelection(new AllSelection(s.state.doc)).replaceSelection(new Slice(Fragment.fromArray(blocks),1,1)));
+ const pasted=s.state.doc;
+ assertNotebook(pasted);
+ assert.equal(pasted.childCount,1);
+ assert.equal(documentText(pasted.toJSON()),'New main writing\n\n日本語');
+ assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
+ assert.equal(s.redo(),true);assert.ok(s.state.doc.eq(pasted));
+});
+
+test('multi-block prose paste stays inside its primary or floating writing container',()=>{
+ for(const index of [0,1]){
+  const s=session(notebookInitial()),original=s.state.doc;
+  const container=original.child(index),position=index?original.firstChild!.nodeSize:0;
+  const at=position+2+container.firstChild!.content.size;
+  const blocks=['one','two'].map(text=>notebookSchema.nodes.paragraph.create(null,notebookSchema.text(text)));
+  s.dispatch(s.state.tr.setSelection(TextSelection.create(s.state.doc,at)).replaceSelection(new Slice(Fragment.fromArray(blocks),1,1)));
+  assertNotebook(s.state.doc);
+  assert.equal(s.state.doc.childCount,2);
+  assert.equal(s.state.doc.child(index).childCount,2);
+  assert.ok(s.state.doc.child(1-index).eq(original.child(1-index)));
+  assert.deepEqual(s.state.doc.child(index).attrs,container.attrs);
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
+ }
+});
+
+test('ordinary Enter in main and floating writing keeps the same origin and container',()=>{
+ for(const index of [0,1]){
+  const s=session(notebookInitial()),original=s.state.doc;
+  const container=original.child(index),position=index?original.firstChild!.nodeSize:0;
+  s.dispatch(s.state.tr.setSelection(TextSelection.create(s.state.doc,position+2+container.firstChild!.content.size)));
+  assert.equal(handlePlainWritingEnter(s.state,{key:'Enter'},s.dispatch),true);
+  assertNotebook(s.state.doc);
+  assert.equal(s.state.doc.child(index).childCount,1);
+  assert.equal(s.state.doc.child(index).firstChild!.lastChild!.type.name,'hardBreak');
+  assert.deepEqual(s.state.doc.child(index).attrs,container.attrs);
+  assert.ok(s.state.doc.child(1-index).eq(original.child(1-index)));
+  const expected=index?'main\n\nfloating\n':'main\n\n\nfloating';
+  assert.equal(documentText(s.state.doc.toJSON()),expected);
+  assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
+  assert.equal(s.redo(),true);assert.equal(s.state.doc.child(index).firstChild!.lastChild!.type.name,'hardBreak');
+ }
+});
+
+test('main and floating Enter handlers leave IME composition untouched',()=>{
+ for(const index of [0,1]){
+  const s=session(notebookInitial()),original=s.state.doc;
+  s.dispatch(s.state.tr.setSelection(TextSelection.create(s.state.doc,(index?original.firstChild!.nodeSize:0)+3)));
+  assert.equal(handlePlainWritingEnter(s.state,{key:'Enter',isComposing:true},s.dispatch),false);
+  assert.equal(handlePlainWritingEnter(s.state,{key:'Enter',keyCode:229},s.dispatch),false);
+  assert.equal(handlePlainWritingEnter(s.state,{key:'Enter'},s.dispatch,true),false);
+  assert.ok(s.state.doc.eq(original));
+ }
+});
+
+test('new floating IDs normalize without changing primary writing and restore exactly on redo',()=>{
+ const s=session(notebookInitial()),original=s.state.doc;
+ const copy=original.child(1);
+ s.dispatch(s.state.tr.insert(s.state.doc.content.size,copy));
+ const inserted=s.state.doc;
+ assertNotebook(inserted);
+ assert.ok(inserted.firstChild!.eq(original.firstChild!));
+ assert.notEqual(inserted.child(1).attrs.id.toLowerCase(),inserted.child(2).attrs.id.toLowerCase());
+ assert.ok(inserted.child(2).content.eq(copy.content));
+ assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(original));
+ assert.equal(s.redo(),true);assert.ok(s.state.doc.eq(inserted));
+});
+
+test('main-to-floating review anchors survive geometry changes, while typing still removes touched anchors',()=>{
+ const s=session(notebookInitial(true),true),original=s.state.doc,before=editorBindings(original);
+ const floatingPosition=original.firstChild!.nodeSize;
+ s.dispatch(closeHistory(s.state.tr).setNodeMarkup(floatingPosition,undefined,{...original.child(1).attrs,x:300,row:5,width:450}));
+ const moved=s.state.doc;
+ assertNotebook(moved);
+ assert.deepEqual(editorBindings(moved),before);
+ assert.equal(documentText(moved.toJSON()),'main\n\nfloating');
+ s.dispatch(closeHistory(s.state.tr).insertText('Z',floatingPosition+3));
+ assert.deepEqual(editorBindings(s.state.doc).map(binding=>binding.type),['correctionPoint']);
+ assert.equal(s.undo(),true);assert.ok(s.state.doc.eq(moved));
+ assert.deepEqual(editorBindings(s.state.doc),before);
+ assert.equal(s.redo(),true);assert.deepEqual(editorBindings(s.state.doc).map(binding=>binding.type),['correctionPoint']);
 });

@@ -6,7 +6,7 @@ import { Plugin, type Transaction } from '@tiptap/pm/state';
 export function canvasRegionIdentityPlugin() {
  return new Plugin({
   appendTransaction(transactions,_previous,state) {
-   if(state.schema.topNodeType.spec.content!=='canvasRegion+'||!transactions.some(tr=>tr.docChanged))return null;
+   if(!['canvasRegion+','notebookFlow canvasRegion*'].includes(state.schema.topNodeType.spec.content??'')||!transactions.some(tr=>tr.docChanged))return null;
    const ids=new Set<string>();
    let tr:Transaction|null=null;
    state.doc.forEach((node,pos)=>{
@@ -27,12 +27,18 @@ export function canvasRegionIdentityPlugin() {
 }
 
 export const CanvasDocument = Node.create({name:'doc',topNode:true,content:'canvasRegion+'});
+export const NotebookDocument = Node.create({name:'doc',topNode:true,content:'notebookFlow canvasRegion*'});
+export const NotebookFlow = Node.create({
+ name:'notebookFlow',content:'block+',defining:true,isolating:true,selectable:false,
+ parseHTML(){return [];},
+ renderHTML({HTMLAttributes}){return ['div',mergeAttributes(HTMLAttributes,{class:'notebook-flow','data-notebook-flow':'true'}),0];},
+});
 export const CanvasRegion = Node.create({
- name:'canvasRegion',group:'block',content:'block+',defining:true,isolating:true,
+ name:'canvasRegion',content:'block+',defining:true,isolating:true,
  addAttributes(){return {id:{default:null,rendered:false},x:{default:0,rendered:false},row:{default:0,rendered:false},width:{default:940,rendered:false}};},
  addGlobalAttributes(){return [{types:['doc'],attributes:{canvas:{default:null,rendered:false}}}];},
  addProseMirrorPlugins(){return [canvasRegionIdentityPlugin()];},
  // Layout is loaded from validated JSON. Pasted HTML contributes prose only.
  parseHTML(){return [];},
- renderHTML({node,HTMLAttributes}){const {id,x,row,width}=node.attrs;return ['div',mergeAttributes(HTMLAttributes,{class:'canvas-region','data-canvas-region':id,'data-x':x,'data-row':row,'data-width':width,style:`left:${x}px;top:${row*30}px;width:${width}px`}),0];},
+ renderHTML({node,HTMLAttributes}){const {id,x,row,width}=node.attrs;return ['div',mergeAttributes(HTMLAttributes,{class:'canvas-region','data-canvas-region':id,'data-x':x,'data-row':row,'data-width':width,style:`--notebook-region-width:calc(${width} * var(--notebook-region-unit,1px));left:calc(${x} * var(--notebook-region-unit,1px));top:${row*30}px;width:calc(${width} * var(--notebook-region-unit,1px))`}),0];},
 });

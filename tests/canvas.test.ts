@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CANVAS_WIDTH, MAX_CANVAS_RECTANGLES, MIN_REGION_WIDTH, ROW_HEIGHT, canvasExtent, canvasMetadata, clampRegionWidth, clampRegionX, ensureCanvasDocument, flattenCanvasDocument, overviewGeometry, regionBounds, snapRow, validateCanvasDocument } from '../lib/canvas.ts';
+import { CANVAS_WIDTH, MAX_CANVAS_RECTANGLES, MIN_REGION_WIDTH, ROW_HEIGHT, canvasExtent, canvasMetadata, clampRegionWidth, clampRegionX, ensureCanvasDocument, ensureNotebookDocument, flattenCanvasDocument, flattenNotebookDocument, overviewGeometry, regionBounds, snapRow, validateCanvasDocument } from '../lib/canvas.ts';
 import { activeCorrections } from '../lib/annotations.ts';
 import { clipboardContents, documentHtml } from '../lib/clipboard.ts';
 import { documentText, newPage, textDocument, type DocNode, type Review } from '../lib/model.ts';
@@ -90,9 +90,9 @@ test('canvas validation rejects malformed geometry, nested regions, duplicate ID
 
 test('existing ordinary notes remain valid and malformed future canvas state is never silently erased',()=>{
   const legacy=textDocument('Ordinary note.');assert.doesNotThrow(()=>validateDocument(legacy));
-  const unknown={...legacy,attrs:{canvas:{version:2,rectangles:[]}}};
+  const unknown={...legacy,attrs:{canvas:{version:3,rectangles:[]}}};
   assert.throws(()=>ensureCanvasDocument(unknown,{regionId:id1}),/metadata/);
-  assert.equal((unknown.attrs.canvas as {version:number}).version,2);
+  assert.equal((unknown.attrs.canvas as {version:number}).version,3);
 });
 
 test('view→flat storage→view round-trips layout while canonical blocks remain readable by the old renderer',()=>{
@@ -125,4 +125,65 @@ test('stored region mappings reject partial counts, duplicate shape IDs and malf
   }
   const conflict=structuredClone(flat);canvasMetadata(conflict)!.rectangles.push({id:id1,x:0,row:0,width:20,heightRows:1});assert.throws(()=>validateCanvasDocument(conflict),/unique/);
   const mixed=ensureCanvasDocument(flat);(mixed.attrs!.canvas as {regions?:unknown}).regions=canvasMetadata(flat)!.regions;assert.throws(()=>validateCanvasDocument(mixed),/storage mapping/);
+});
+
+test('mixed notebooks round-trip ordinary main flow and stable floating creation order',()=>{
+  const view:DocNode={type:'doc',attrs:{annotations:{version:1,initializedReviewIds:[]},canvas:{version:2,rectangles:[{id:id3,x:20,row:4,width:50,heightRows:2}]}},content:[
+    {type:'notebookFlow',content:textDocument('Main one\n\nMain two').content},
+    region(id1,'Floating first',400,20,300),region(id2,'Floating second\n\nMore',100,1,500),
+  ]};
+  const before=JSON.stringify(view),flat=flattenNotebookDocument(view);
+  assert.deepEqual(flat.content!.map(node=>node.type),Array(5).fill('paragraph'));
+  assert.deepEqual(canvasMetadata(flat),{version:2,rectangles:[{id:id3,x:20,row:4,width:50,heightRows:2}],flowBlockCount:2,regions:[{id:id1,x:400,row:20,width:300,blockCount:1},{id:id2,x:100,row:1,width:500,blockCount:2}]});
+  assert.equal(documentText(flat),'Main one\n\nMain two\n\nFloating first\n\nFloating second\n\nMore');
+  assert.equal(documentText(flat),documentText(view));
+  assert.equal(documentHtml(flat),documentHtml(view));
+  const reconstructed=ensureNotebookDocument(JSON.parse(JSON.stringify(flat)));
+  assert.deepEqual(reconstructed,view);
+  assert.deepEqual(canvasMetadata(reconstructed),{version:2,rectangles:[{id:id3,x:20,row:4,width:50,heightRows:2}]});
+  assert.equal(JSON.stringify(view),before);
+  assert.equal(ensureNotebookDocument(reconstructed),reconstructed);
+  assert.doesNotThrow(()=>validateDocument(view));assert.doesNotThrow(()=>validateDocument(flat));
+});
+
+test('legacy spatial mappings never activate floating areas in the ordinary notebook',()=>{
+  const old=flattenCanvasDocument({type:'doc',attrs:{canvas:{version:1,rectangles:[]}},content:[region(id1,'First',300,10,400),region(id2,'Second',100,5,500)]});
+  const before=JSON.stringify(old),view=ensureNotebookDocument(old);
+  assert.equal(view.content!.length,1);assert.equal(view.content![0].type,'notebookFlow');
+  assert.equal(documentText(view),'First\n\nSecond');
+  const flat=flattenNotebookDocument(view);
+  assert.deepEqual(canvasMetadata(flat),{version:1,rectangles:[]});
+  assert.deepEqual(flat.content,old.content);
+  assert.equal(JSON.stringify(old),before);
+});
+
+test('mixed view wrappers preserve main and floating opaque bindings and flatten after float deletion',()=>{
+  const makeReview=(id:string,quote:string,start:number):Review=>({id,status:'reviewed',submittedAt:1,snapshot:textDocument('cat\n\nfloat'),snapshotText:'cat\n\nfloat',snapshotHash:'fixture',sources:[],corrections:[{id:'word',start,end:start+quote.length,quote,replacement:'replacement',explanation:'Fixture.'}]});
+  const refs=(reviewId:string)=>[{type:'correctionAnchor',attrs:{reviewId,correctionId:'word'}}];
+  const main=textDocument('cat'),floating=region(id1,'float',200,3,400);
+  main.content![0].content![0].marks=refs('main');floating.content![0].content![0].marks=refs('floating');
+  const view:DocNode={type:'doc',attrs:{annotations:{version:1,initializedReviewIds:['main:reviewed','floating:reviewed']},canvas:{version:2,rectangles:[]}},content:[{type:'notebookFlow',content:main.content},floating]};
+  const reviews=[makeReview('main','cat',0),makeReview('floating','float',5)];
+  const flat=flattenNotebookDocument(view);
+  assert.deepEqual(activeCorrections(flat,reviews).map(c=>[c.reviewId,c.start,c.end]),[['main',0,3],['floating',5,10]]);
+  assert.deepEqual(activeCorrections(ensureNotebookDocument(flat),reviews),activeCorrections(flat,reviews));
+  const removed=structuredClone(view);removed.content!.splice(1,1);
+  const remaining=flattenNotebookDocument(removed);
+  assert.equal(documentText(remaining),'cat');assert.equal(canvasMetadata(remaining)!.version,1);
+  assert.deepEqual(activeCorrections(remaining,reviews).map(c=>c.reviewId),['main']);
+  assert.deepEqual(remaining.attrs!.annotations,view.attrs!.annotations);
+});
+
+test('version 2 validates exact main-flow coverage and strict view topology',()=>{
+  const view:DocNode={type:'doc',attrs:{canvas:{version:2,rectangles:[]}},content:[{type:'notebookFlow',content:textDocument('Main').content},region(id1,'Float',100,4,400)]};
+  const flat=flattenNotebookDocument(view);
+  for(const count of [0,1.5,3,undefined]) {
+    const invalid=structuredClone(flat);(invalid.attrs!.canvas as Record<string,unknown>).flowBlockCount=count;assert.throws(()=>validateDocument(invalid));
+  }
+  const badCount=structuredClone(flat);canvasMetadata(badCount)!.regions![0].blockCount=2;assert.throws(()=>validateDocument(badCount));
+  const wrongOrder=structuredClone(view);wrongOrder.content!.reverse();assert.throws(()=>validateDocument(wrongOrder));
+  const duplicateFlow=structuredClone(view);duplicateFlow.content!.push({type:'notebookFlow',content:[{type:'paragraph'}]});assert.throws(()=>validateDocument(duplicateFlow));
+  const mappedView=structuredClone(view);mappedView.attrs!.canvas=flat.attrs!.canvas;assert.throws(()=>validateDocument(mappedView),/storage mapping/);
+  const malformedFlow=structuredClone(view);malformedFlow.content![0].attrs={x:100};assert.throws(()=>validateDocument(malformedFlow));
+  const nested=structuredClone(view);nested.content![0].content!.push({type:'notebookFlow',content:[{type:'paragraph'}]});assert.throws(()=>validateDocument(nested));
 });

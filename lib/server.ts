@@ -37,7 +37,7 @@ export function validateDocument(value: unknown): DocNode {
   function walk(value: unknown, depth: number, parentType?: string) {
     const n = object(value);
     if (++nodes > 30000 || depth > 30) fail(400, 'Document is too complex.');
-    if (typeof n.type !== 'string' || !['doc','paragraph','text','heading','bulletList','orderedList','listItem','blockquote','codeBlock','hardBreak','horizontalRule','image','correctionPoint','canvasRegion'].includes(n.type)) fail(400, 'Unsupported document block.');
+    if (typeof n.type !== 'string' || !['doc','paragraph','text','heading','bulletList','orderedList','listItem','blockquote','codeBlock','hardBreak','horizontalRule','image','correctionPoint','canvasRegion','notebookFlow'].includes(n.type)) fail(400, 'Unsupported document block.');
     if (n.text !== undefined && typeof n.text !== 'string') fail(400, 'Invalid document text.');
     if (['text','hardBreak','horizontalRule','image','correctionPoint'].includes(String(n.type)) && n.content !== undefined) fail(400, 'Leaf document nodes cannot contain child blocks.');
     if (n.attrs) {

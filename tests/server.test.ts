@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { handleApi, handleMcp, allPages, runTool, hasTeacherAccess, toolsList, validateDocument, type NotebookEnv } from '../lib/server.ts';
 import { textDocument, documentText, hashDocument, validateCorrections, validateReviewTarget, type DocNode } from '../lib/model.ts';
-import { ensureCanvasDocument, flattenCanvasDocument } from '../lib/canvas.ts';
+import { ensureCanvasDocument, ensureNotebookDocument, flattenCanvasDocument, flattenNotebookDocument } from '../lib/canvas.ts';
 import { activeCorrections } from '../lib/annotations.ts';
 function setup() {
   const sqlite=new DatabaseSync(':memory:');
@@ -235,4 +235,25 @@ test('legacy reviews and annotation references survive canvas wrapping and spati
   assert.deepEqual(compatible.reviews[0].snapshot,snapshot);
   assert.equal(compatible.reviews[0].snapshotHash,submission.snapshotHash);
   assert.deepEqual(ensureCanvasDocument(compatible.content),stored.content);
+});
+
+test('mixed main-flow and floating storage keeps ordinary text, review offsets and immutable snapshots',async()=>{
+  const {request,env}=setup();
+  const snapshot=textDocument('Main\n\nFloat');
+  snapshot.attrs={canvas:{version:2,rectangles:[],flowBlockCount:1,regions:[{id:'00000000-0000-4000-8000-000000000001',x:200,row:4,width:400,blockCount:1}]}};
+  assert.equal((await request('/api/pages/mixed','PUT',{...payload('Main\n\nFloat'),content:snapshot})).status,200);
+  await request('/api/pages/mixed/reviews','POST',{id:'mixed-review',snapshot,sources:[],target:{start:6,end:11,quote:'Float'}});
+  const submission=(await allPages(env)).find(p=>p.id==='mixed')!.reviews[0];
+  await runTool(env,'review_page',{pageId:'mixed',reviewId:submission.id,snapshotHash:submission.snapshotHash,corrections:[{id:'word',start:6,end:11,quote:'Float',replacement:'Floating',explanation:'Fixture.'}]},true);
+  const view=ensureNotebookDocument(snapshot);
+  view.attrs!.annotations={version:1,initializedReviewIds:['mixed-review:marked','mixed-review:reviewed']};
+  view.content![1].attrs!.row=8;
+  view.content![1].content![0].content![0].marks=[{type:'correctionAnchor',attrs:{reviewId:'mixed-review',correctionId:'word'}},{type:'reviewAnchor',attrs:{reviewId:'mixed-review'}}];
+  const flat=flattenNotebookDocument(view);
+  assert.equal((await request('/api/pages/mixed','PUT',{...payload('Main\n\nFloat',1),content:flat})).status,200);
+  const stored=(await allPages(env)).find(p=>p.id==='mixed')!;
+  assert.deepEqual(stored.content.content!.map(node=>node.type),['paragraph','paragraph']);
+  assert.deepEqual(stored.reviews[0].snapshot,snapshot);assert.equal(stored.reviews[0].snapshotHash,submission.snapshotHash);
+  assert.deepEqual(activeCorrections(stored.content,stored.reviews).map(c=>[c.start,c.end,c.quote]),[[6,11,'Float']]);
+  assert.deepEqual(ensureNotebookDocument(stored.content),view);
 });

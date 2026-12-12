@@ -6,8 +6,8 @@ The current delivery is the browser app. Desktop and mobile should share the sam
 
 | Area | Desktop browser | Mobile/tablet browser |
 | --- | --- | --- |
-| Writing | Single-line Enter, natural wrapping, Markdown typing, selected-text formatting and native undo/redo | The same document and controls, with touch selection and the system keyboard |
-| Navigation | Wide continuous paper, cursor/hand tools, local pan/zoom and drag-to-pan overview | The same responsive page and navigation model; real-device touch checks remain outstanding |
+| Writing | Cursor mode for continuous writing and native selection; Text mode for independent writing areas; single-line Enter, natural wrapping, Markdown, selected-text formatting and native undo/redo | The same document and modes, with touch selection and the system keyboard; physical-device checks remain outstanding |
+| Navigation | Wide paper, Cursor/Text/hand tools, local pan/zoom and drag-to-pan overview; shortcut badges | The same responsive page and navigation model; real-device touch checks remain outstanding |
 | Rectangles | Draw, select, move, resize and delete paper annotations; undo/redo document edits | The same stored shapes and permissions; phone-sized geometry is checked, physical gestures remain unverified |
 | Japanese input | Native IME; composing text must not trigger slash commands | Native Japanese keyboard/IME; conversion, prediction and selection must remain under the keyboard's control |
 | Pen input | Deferred; typing is the current input flow | Deferred; existing ink records remain readable |
@@ -28,11 +28,15 @@ New ordinary writing uses one hard line break per Enter without paragraph gaps; 
 
 ## Continuous notebook navigation
 
-The default `/` interface is a wide continuous notebook. `/canvas` aliases that same interface, and the former mode-switch link is removed. The earlier spatial-writing version is preserved in Git on `codex/vertical-canvas-experiment`; the continuous notebook direction is on `codex/notebook-navigation`.
+The default `/` interface is a wide notebook with continuous main writing and optional independent writing areas. `/canvas` aliases that same interface, and the former mode-switch link is removed. The earlier spatial-writing version is preserved in Git on `codex/vertical-canvas-experiment`.
 
-Cursor, hand/pan, rectangle, undo, redo and delete controls sit at the lower left. The overview and zoom controls sit at the lower right. Dragging the overview pans the page; a click with no drag does not move it. Zoom and pan stay local to the device and outside document history. Writing, pencil marks and teacher feedback share the same page transform.
+Cursor mode (`1`) preserves normal continuous editing: clicking blank paper places the native caret at the line's left edge, and dragging across text selects it. Text mode (`2`) creates an independent writing area at a blank ruled-paper position. Its wrapped lines and Enter continue from its own starting left edge. Its grip supports moving and resizing. Main and independent writing share one document, formatting, passage reviews and native undo/redo.
 
-Rectangles are document annotations with a 940-unit normalized horizontal basis and a writing-body origin below the title. Responsive layouts project their horizontal position and width onto the available writing width; vertical positions remain `row × 30px`. These shapes stay on the paper when text reflows. The text itself stays in ordinary document blocks, while legacy placement metadata remains separate from the writing and immutable review snapshots.
+Cursor, Text, hand/pan, rectangle, undo, redo and delete controls sit at the lower left, with shortcut badges. Keyboard shortcuts are guarded while typing or composing with an IME. Space temporarily activates pan when focus is outside editing. The title, paper frame and edge drawers remain part of the notebook interface. The overview and zoom controls sit at the lower right. Dragging the overview pans the page; a click with no drag does not move it. Zoom and pan stay local to the device and outside document history. Writing, pencil marks and teacher feedback share the same page transform.
+
+Rectangles are document annotations with a 940-unit normalized horizontal basis and a writing-body origin below the title. Responsive layouts project their horizontal position and width onto the available writing width; vertical positions remain `row × 30px`. These shapes stay on the paper when text reflows.
+
+Canonical storage keeps all writing in ordinary top-level blocks. Canvas metadata version 2 uses `flowBlockCount` for the main-flow prefix and contiguous `blockCount` entries for independent areas in stable creation order. Only the editor view wraps these blocks in one `notebookFlow` followed by `canvasRegion` nodes. Notes with no independent areas serialize as version 1 shape-only metadata; older version 1 region maps remain main-flow writing rather than automatically becoming floating areas. Text, opaque review bindings and immutable snapshots remain intact, and older renderers can read every ordinary block.
 
 Desktop and phone-sized browser viewport geometry has been checked. Browser QA also verified overview dragging, click-without-drag behavior and unchanged computed font sizes under page zoom. These checks do not establish physical touch, mobile Japanese IME or on-screen keyboard parity, and they do not constitute a native app release.
 
@@ -40,6 +44,8 @@ Desktop and phone-sized browser viewport geometry has been checked. Browser QA a
 
 - Check wide desktop and narrow phone viewports for unintended page-level overflow. Keep paper panning inside its viewport, with reachable correction notes and usable source controls.
 - Pan and zoom the notebook, drag the overview, and click it without dragging. Confirm only a drag changes overview navigation and that stored font sizes remain unchanged.
+- Switch between Cursor (`1`) and Text (`2`) outside editing. Check native text selection in Cursor mode, then create, type, wrap, move, resize, undo and redo an independent area. Confirm Enter returns to that area's left edge and shortcuts leave typed digits and IME composition alone.
+- Hold Space outside editing to pan, then release it. Confirm ordinary spaces still enter text while typing and temporary pan does not steal IME input.
 - Draw, move, resize, delete, undo and redo rectangles. Confirm the writing remains continuous and teacher-page annotations cannot be edited by the student.
 - Compose and convert actual Japanese text; confirm Enter chooses an IME candidate without executing a slash command. Repeat with a mobile Japanese keyboard on a real device.
 - Use keyboard navigation through formatting controls, page navigation and source actions. Confirm dialogs trap focus, restore it on close and remain usable above a phone keyboard.

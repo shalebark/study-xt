@@ -19,8 +19,8 @@ import WritingCaret from './writing-caret';
 import CorrectionOverlay from './correction-overlay';
 import PencilStrokeLayer from './pencil-stroke-layer';
 import CanvasSurface from './canvas-surface';
-import { CanvasRegion, CanvasDocument } from './canvas-region';
-import { ensureCanvasDocument, flattenCanvasDocument, canvasMetadata } from '../lib/canvas.ts';
+import { CanvasRegion, CanvasDocument, NotebookFlow, NotebookDocument } from './canvas-region';
+import { ensureCanvasDocument, flattenCanvasDocument, ensureNotebookDocument, flattenNotebookDocument } from '../lib/canvas.ts';
 import { editorScale } from '../lib/editor-coordinates.ts';
 
 export { copyPage } from '../lib/clipboard.ts';
@@ -101,7 +101,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
   const legacyRegionId = useRef(crypto.randomUUID());
   const canvasMode = useRef(canvas); canvasMode.current = canvas;
   const userEdited = useRef(false);
-  const contentForView = useCallback((doc:DocNode) => canvas ? ensureCanvasDocument(doc,{regionId:legacyRegionId.current}) : doc,[canvas]);
+  const contentForView = useCallback((doc:DocNode) => canvas ? ensureCanvasDocument(doc,{regionId:legacyRegionId.current}) : ensureNotebookDocument(doc),[canvas]);
   const callbackRef = useRef(onChange);
   callbackRef.current = onChange;
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -126,26 +126,19 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
       const serialized = JSON.stringify(doc);
       if (serialized !== lastEmittedDocument.current) {
         lastEmittedDocument.current = serialized;
-        const saved = canvasMode.current ? flattenCanvasDocument(doc) : doc;
-        const layout=canvasMetadata(saved);
-        // Ordinary text and teacher marks can keep their canvas placement. A
-        // structural edit in the classic view only discards obsolete grouping.
-        if (!canvasMode.current && layout?.regions && layout.regions.reduce((count,region)=>count+region.blockCount,0)!==(saved.content?.length??0)) {
-          const {regions:discarded,...shapes}=layout;
-          callbackRef.current({...saved,attrs:{...saved.attrs,canvas:shapes}});
-        } else callbackRef.current(saved);
+        callbackRef.current(canvasMode.current ? flattenCanvasDocument(doc) : flattenNotebookDocument(doc));
       }
     }
   }, []);
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ ...(canvas ? {document:false,trailingNode:false} : {}), heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['https', 'http', 'mailto'] } }),
+      StarterKit.configure({ document:false,trailingNode:false, heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ['https', 'http', 'mailto'] } }),
       Placeholder.configure({ placeholder: readOnly || canvas ? '' : 'Write here…' }),
       InkImage,
       AnnotationDocument,
       CanvasRegion,
-      ...(canvas ? [CanvasDocument] : []),
+      ...(canvas ? [CanvasDocument] : [NotebookDocument,NotebookFlow]),
       CorrectionAnchor,
       CorrectionPoint,
       ReviewAnchor,
@@ -177,7 +170,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     },
     onUpdate({ editor: current, transaction }) {
       if (!editableRef.current || !transaction.docChanged) return;
-      if (canvasMode.current && !userEdited.current && transaction.getMeta('annotation:seed')) return;
+      if (!userEdited.current && transaction.getMeta('annotation:seed')) return;
       userEdited.current = true;
       dirtyEditor.current = current;
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -234,7 +227,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
       const detail = (event as CustomEvent<{ pageId?: string; content?: DocNode }>).detail;
       if (detail?.pageId && detail.pageId !== page.id) return;
       flush();
-      if (detail && editableRef.current && editorRef.current && !editorRef.current.isDestroyed) detail.content = canvasMode.current ? flattenCanvasDocument(editorRef.current.getJSON() as DocNode) : editorRef.current.getJSON() as DocNode;
+      if (detail && editableRef.current && editorRef.current && !editorRef.current.isDestroyed) detail.content = canvasMode.current ? flattenCanvasDocument(editorRef.current.getJSON() as DocNode) : flattenNotebookDocument(editorRef.current.getJSON() as DocNode);
     };
     window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onVisibility);

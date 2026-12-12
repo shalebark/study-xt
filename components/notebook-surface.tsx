@@ -3,19 +3,38 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Editor } from '@tiptap/react';
 import { closeHistory } from '@tiptap/pm/history';
-import { Hand, MousePointer2, Square, Minus, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
-import { canvasMetadata, ROW_HEIGHT, MAX_CANVAS_ROWS, MAX_CANVAS_RECTANGLES, type CanvasRectangle } from '../lib/canvas.ts';
+import { TextSelection } from '@tiptap/pm/state';
+import { Hand, MousePointer2, Type, GripVertical, Square, Minus, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
+import { canvasMetadata, ROW_HEIGHT, MAX_CANVAS_ROWS, MAX_CANVAS_REGIONS, MAX_CANVAS_RECTANGLES, type CanvasRectangle, type CanvasRegionAttributes } from '../lib/canvas.ts';
+import { notebookToolShortcut } from '../lib/notebook-shortcuts.ts';
 import { clampNotebookZoom, overviewDragScrollDelta, paperXToStoredX, storedXToPaperX, notebookOverviewGeometry } from '../lib/notebook-navigation.ts';
 import type { DocNode } from '../lib/model.ts';
 import { pencilStroke } from '../lib/pencil-strokes.ts';
 import './notebook-surface.css';
 
 type Point = { x:number; y:number };
-type Tool = 'cursor'|'hand'|'rectangle';
-type Geometry = { height:number; bodyX:number; bodyY:number; bodyWidth:number; lines:{x:number;y:number;width:number}[] };
-type Gesture = { pointer:number; kind:'pan'|'draw'|'move'|'resize'; client:Point; start:Point; scroll:Point; shape?:CanvasRectangle; moved:boolean };
+type Tool = 'cursor'|'text'|'hand'|'rectangle';
+type FloatingWriting = CanvasRegionAttributes & {pos:number;height:number};
+type Geometry = { height:number; bodyX:number; bodyY:number; bodyWidth:number; bodyHeight:number; lines:{x:number;y:number;width:number}[] };
+type Gesture = { pointer:number; kind:'pan'|'place'|'draw'|'move'|'resize'|'move-writing'|'resize-writing'; client:Point; start:Point; scroll:Point; shape?:CanvasRectangle; writing?:FloatingWriting; moved:boolean };
 const clamp = (n:number,min:number,max:number) => Math.max(min,Math.min(max,n));
 const INSET = 16;
+
+function hitsWriting(region:HTMLElement,x:number,y:number):boolean {
+  const hit=(r:DOMRect|DOMRectReadOnly)=>x>=r.left-5&&x<=r.right+5&&y>=r.top-3&&y<=r.bottom+3;
+  for(const image of region.querySelectorAll('img'))if(hit(image.getBoundingClientRect()))return true;
+  const walker=document.createTreeWalker(region,NodeFilter.SHOW_TEXT);
+  let node:Node|null;
+  while((node=walker.nextNode())){
+    if(!node.textContent?.length||node.parentElement?.closest('[contenteditable="false"]'))continue;
+    const range=document.createRange();range.selectNodeContents(node);
+    if(Array.from(range.getClientRects()).some(hit))return true;
+  }
+  for(const line of region.querySelectorAll('p,h1,h2,h3'))if(!line.textContent?.length){
+    const r=line.getBoundingClientRect();if(y>=r.top&&y<=r.bottom&&x>=r.left-5&&x<=r.left+18)return true;
+  }
+  return false;
+}
 
 export default function NotebookSurface({editor,readOnly,pageId,children}:{editor:Editor|null;readOnly:boolean;pageId:string;children:ReactNode}) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -23,9 +42,15 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
   const gesture = useRef<Gesture|null>(null);
   const overviewGesture = useRef<{pointer:number;client:Point;scroll:Point;scale:Point;zoom:number}|null>(null);
   const [tool,setTool] = useState<Tool>('cursor');
+  const [spaceHeld,setSpaceHeld] = useState(false);
+  const effectiveTool=spaceHeld?'hand':tool;
   const [zoom,setZoom] = useState(1);
   const [view,setView] = useState({left:0,top:0,width:1,height:1});
-  const [geometry,setGeometry] = useState<Geometry>({height:1000,bodyX:140,bodyY:126,bodyWidth:940,lines:[]});
+  const [geometry,setGeometry] = useState<Geometry>({height:1000,bodyX:140,bodyY:126,bodyWidth:940,bodyHeight:600,lines:[]});
+  const [writing,setWriting] = useState<FloatingWriting[]>([]);
+  const [hoveredWriting,setHoveredWriting] = useState<string|null>(null);
+  const [writingPreview,setWritingPreview] = useState<CanvasRegionAttributes|null>(null);
+  const writingPreviewRef=useRef<CanvasRegionAttributes|null>(null);
   const [rectangles,setRectangles] = useState<CanvasRectangle[]>([]);
   const [selected,setSelected] = useState<string|null>(null);
   const [preview,setPreview] = useState<CanvasRectangle|null>(null);
@@ -38,6 +63,7 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
   const paperWidth = Math.min(2000,Math.max(280,view.width-INSET*2));
   const paperLeft = Math.max(INSET,(view.width-paperWidth*zoom)/2);
   const shapeBottom = Math.max(0,...rectangles.map(shape => geometry.bodyY+(shape.row+shape.heightRows)*ROW_HEIGHT+140));
+  const contentExtent=Math.max(0,...rectangles.map(shape=>(shape.row+shape.heightRows)*ROW_HEIGHT+30),...writing.map(region=>region.row*ROW_HEIGHT+region.height+30));
 
   const syncView = useCallback(() => {
     const el=viewport.current;
@@ -73,7 +99,14 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
   const measure = useCallback(() => {
     if(!editor||editor.isDestroyed||!world.current)return;
     const root=world.current,body=editor.view.dom,origin=root.getBoundingClientRect(),bodyRect=body.getBoundingClientRect(),scale=zoomRef.current;
-    const next:Geometry={height:root.offsetHeight,bodyX:(bodyRect.left-origin.left)/scale,bodyY:(bodyRect.top-origin.top)/scale,bodyWidth:body.offsetWidth,lines:[]};
+    const next:Geometry={height:root.offsetHeight,bodyX:(bodyRect.left-origin.left)/scale,bodyY:(bodyRect.top-origin.top)/scale,bodyWidth:body.offsetWidth,bodyHeight:body.offsetHeight,lines:[]};
+    const regions:FloatingWriting[]=[];
+    editor.state.doc.forEach((node,pos)=>{
+      if(node.type.name!=='canvasRegion')return;
+      const element=editor.view.nodeDOM(pos) as HTMLElement|null;
+      regions.push({...node.attrs as CanvasRegionAttributes,pos,height:Math.max(ROW_HEIGHT,element?.offsetHeight||ROW_HEIGHT)});
+    });
+    setWriting(previous=>JSON.stringify(previous)===JSON.stringify(regions)?previous:regions);
     // Sample actual visual lines, including hard breaks and wrapping inside a
     // single paragraph. Bound the overview work for very long notes.
     const blocks=Array.from(body.querySelectorAll<HTMLElement>('p,h1,h2,h3,pre'));
@@ -91,7 +124,7 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
     setGeometry(previous=>JSON.stringify(previous)===JSON.stringify(next)?previous:next);
     const shapes=canvasMetadata(editor.getJSON() as DocNode)?.rectangles??[];
     setRectangles(previous=>JSON.stringify(previous)===JSON.stringify(shapes)?previous:shapes);
-    setSelected(previous=>previous&&shapes.some(shape=>shape.id===previous)?previous:null);
+    setSelected(previous=>previous&&(shapes.some(shape=>shape.id===previous)||regions.some(region=>region.id===previous))?previous:null);
     const nextHistory={undo:editor.can().undo(),redo:editor.can().redo()};
     setHistory(previous=>previous.undo===nextHistory.undo&&previous.redo===nextHistory.redo?previous:nextHistory);
   },[editor]);
@@ -100,11 +133,43 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
     if(!editor||editor.isDestroyed||!world.current)return;
     let frame=0;
     const update=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(measure);};
-    const observer=new ResizeObserver(update);observer.observe(world.current);observer.observe(editor.view.dom);
-    const changed=(event:{transaction:{docChanged:boolean}})=>{if(event.transaction.docChanged)update();};
+    const observer=new ResizeObserver(update);
+    const observe=()=>{observer.disconnect();if(world.current)observer.observe(world.current);observer.observe(editor.view.dom);editor.view.dom.querySelectorAll('.canvas-region').forEach(region=>observer.observe(region));};
+    observe();
+    const changed=(event:{transaction:{docChanged:boolean}})=>{if(event.transaction.docChanged){observe();update();}};
     editor.on('transaction',changed);update();
     return()=>{observer.disconnect();editor.off('transaction',changed);cancelAnimationFrame(frame);};
   },[editor,measure]);
+
+  useLayoutEffect(()=>{window.dispatchEvent(new Event('notebook:canvas-layout'));},[writingPreview]);
+
+  function switchTool(next:Tool){
+    if(readOnly&&next==='text')return;
+    setTool(next);setSelected(null);
+    if(editor&&!editor.isDestroyed&&!editor.view.composing)editor.view.dom.blur();
+    viewport.current?.focus({preventScroll:true});
+  }
+
+  useEffect(()=>{
+    const keydown=(event:KeyboardEvent)=>{
+      if(event.defaultPrevented)return;
+      const target=event.target instanceof Element?event.target:null;
+      const shortcut=notebookToolShortcut(event,{
+        typing:!!target?.closest('input,textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"]'),
+        menuOpen:!!document.querySelector('dialog[open]')||!!target?.closest('[role="menu"],[role="dialog"],.selection-format-menu,.editor-context-menu'),
+        nativeControl:!!target?.closest('button,a,[role="button"]'),
+        composing:!!editor&&!editor.isDestroyed&&editor.view.composing,
+        readOnly,
+      });
+      if(!shortcut)return;
+      event.preventDefault();
+      if(shortcut==='pan')setSpaceHeld(true);else switchTool(shortcut);
+    };
+    const release=(event:KeyboardEvent)=>{if(event.code==='Space'||event.key===' '||event.key==='Spacebar'||event.key==='Space')setSpaceHeld(false);};
+    const blur=()=>{setSpaceHeld(false);};
+    window.addEventListener('keydown',keydown);window.addEventListener('keyup',release);window.addEventListener('blur',blur);
+    return()=>{window.removeEventListener('keydown',keydown);window.removeEventListener('keyup',release);window.removeEventListener('blur',blur);};
+  },[editor,readOnly]);
 
   useLayoutEffect(()=>{
     const target=pendingZoom.current,el=viewport.current;
@@ -131,27 +196,52 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
     return {x:(client.x-bounds.left)/zoomRef.current-geometry.bodyX,y:(client.y-bounds.top)/zoomRef.current-geometry.bodyY};
   }
   function showPreview(shape:CanvasRectangle|null){previewRef.current=shape;setPreview(shape);}
+  function showWritingPreview(region:CanvasRegionAttributes|null){writingPreviewRef.current=region;setWritingPreview(region);}
+  function addWriting(at:Point){
+    if(!editor||editor.isDestroyed||readOnly||writing.length>=MAX_CANVAS_REGIONS)return;
+    const minimum=Math.max(24,24/geometry.bodyWidth*940),x=clamp(at.x/geometry.bodyWidth*940,0,940-minimum);
+    const region={id:crypto.randomUUID(),x,row:clamp(Math.round(at.y/ROW_HEIGHT),0,MAX_CANVAS_ROWS-1),width:940-x};
+    const pos=editor.state.doc.content.size;
+    let tr=closeHistory(editor.state.tr).insert(pos,editor.schema.nodes.canvasRegion.create(region,editor.schema.nodes.paragraph.create()));
+    tr=tr.setSelection(TextSelection.create(tr.doc,pos+2)).setStoredMarks(null);
+    editor.view.dispatch(tr);setSelected(null);setHoveredWriting(region.id);
+    editor.view.focus();
+  }
+  function commitWriting(region:CanvasRegionAttributes){
+    if(!editor||editor.isDestroyed||readOnly)return;
+    let tr=closeHistory(editor.state.tr);
+    editor.state.doc.forEach((node,pos)=>{if(node.type.name==='canvasRegion'&&node.attrs.id===region.id)tr=tr.setNodeMarkup(pos,undefined,{...node.attrs,x:region.x,row:region.row,width:region.width});});
+    if(tr.docChanged)editor.view.dispatch(tr);
+  }
   function writeShapes(shapes:CanvasRectangle[]){
     if(!editor||readOnly)return;
     const existing=canvasMetadata(editor.getJSON() as DocNode)??{version:1 as const,rectangles:[]};
     editor.view.dispatch(closeHistory(editor.state.tr).setDocAttribute('canvas',{...existing,rectangles:shapes}));
   }
-  function begin(event:React.PointerEvent,kind:Gesture['kind'],shape?:CanvasRectangle){
-    if(!editor||event.button!==0&&event.button!==1)return;
-    event.preventDefault();event.stopPropagation();editor.commands.blur();
+  function begin(event:React.PointerEvent,kind:Gesture['kind'],shape?:CanvasRectangle,region?:FloatingWriting){
+    if(!editor||editor.isDestroyed||editor.view.composing||event.button!==0&&event.button!==1)return;
+    event.preventDefault();event.stopPropagation();editor.view.dom.blur();
     const el=viewport.current!,client={x:event.clientX,y:event.clientY};
-    gesture.current={pointer:event.pointerId,kind,client,start:point(client),scroll:{x:el.scrollLeft,y:el.scrollTop},shape,moved:false};
+    gesture.current={pointer:event.pointerId,kind,client,start:point(client),scroll:{x:el.scrollLeft,y:el.scrollTop},shape,writing:region,moved:false};
     el.setPointerCapture(event.pointerId);setPanning(kind==='pan');
     if(shape)setSelected(shape.id);
+    if(region)setSelected(region.id);
   }
   function down(event:React.PointerEvent<HTMLDivElement>){
     // React portal events still follow the editor's logical ancestry.
     if(!editor||!viewport.current?.contains(event.target as Node))return;
-    if((event.target as HTMLElement).closest('.notebook-shape-handle'))return;
-    if(event.button===1||tool==='hand'){begin(event,'pan');return;}
+    if(editor.isDestroyed||editor.view.composing)return;
+    if(event.button===1||effectiveTool==='hand'){begin(event,'pan');return;}
+    if((event.target as HTMLElement).closest('.notebook-shape-handle,.notebook-writing-grip,.notebook-writing-resize'))return;
     if(event.button!==0)return;
     const at=point({x:event.clientX,y:event.clientY});
-    if(tool==='rectangle'){
+    if(effectiveTool==='text'){
+      const region=(event.target as HTMLElement).closest<HTMLElement>('.canvas-region,.notebook-flow');
+      if(region&&hitsWriting(region,event.clientX,event.clientY)){setSelected(null);return;}
+      if(!readOnly&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&at.x>=0&&at.x<=geometry.bodyWidth&&at.y>=0&&at.y<=geometry.bodyHeight)begin(event,'place');
+      return;
+    }
+    if(effectiveTool==='rectangle'){
       if(!readOnly&&at.x>=0&&at.x<=geometry.bodyWidth&&at.y>=0)begin(event,'draw');
       return;
     }
@@ -164,12 +254,19 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
     setSelected(null);
   }
   function move(event:React.PointerEvent<HTMLDivElement>){
-    const g=gesture.current;if(!g||g.pointer!==event.pointerId)return;
+    const g=gesture.current;
+    if(!g){const target=event.target as HTMLElement;setHoveredWriting(target.closest<HTMLElement>('[data-canvas-region]')?.dataset.canvasRegion??target.closest<HTMLElement>('[data-floating-writing]')?.dataset.floatingWriting??null);return;}
+    if(g.pointer!==event.pointerId)return;
     const delta={x:event.clientX-g.client.x,y:event.clientY-g.client.y};
     if(Math.hypot(delta.x,delta.y)>3)g.moved=true;
     if(g.kind==='pan'){viewport.current!.scrollLeft=g.scroll.x-delta.x;viewport.current!.scrollTop=g.scroll.y-delta.y;return;}
+    if(g.kind==='place')return;
     const at=point({x:event.clientX,y:event.clientY}),row=(y:number)=>clamp(Math.round(y/ROW_HEIGHT),0,MAX_CANVAS_ROWS);
-    if(g.kind==='draw'){
+    if(g.writing){
+      const region=g.writing;
+      if(g.kind==='move-writing')showWritingPreview({...region,x:clamp(region.x+(at.x-g.start.x)/geometry.bodyWidth*940,0,940-region.width),row:clamp(region.row+Math.round((at.y-g.start.y)/ROW_HEIGHT),0,MAX_CANVAS_ROWS-Math.ceil(region.height/ROW_HEIGHT))});
+      else showWritingPreview({...region,width:clamp(at.x/geometry.bodyWidth*940-region.x,Math.max(24,24/geometry.bodyWidth*940),940-region.x)});
+    }else if(g.kind==='draw'){
       const x=clamp(paperXToStoredX(Math.min(g.start.x,at.x),geometry.bodyWidth),0,939),right=clamp(paperXToStoredX(Math.max(g.start.x,at.x),geometry.bodyWidth),x+1,940),top=row(Math.min(g.start.y,at.y));
       showPreview({id:'draft',x,row:top,width:right-x,heightRows:clamp(row(Math.max(g.start.y,at.y))-top,1,MAX_CANVAS_ROWS-top)});
     }else if(g.shape){
@@ -183,30 +280,49 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
     gesture.current=null;setPanning(false);
     if(viewport.current?.hasPointerCapture(event.pointerId))viewport.current.releasePointerCapture(event.pointerId);
     const next=previewRef.current;
+    if(!cancel&&g.kind==='place'&&!g.moved)addWriting(g.start);
+    if(!cancel&&g.moved&&writingPreviewRef.current)commitWriting(writingPreviewRef.current);
     if(!cancel&&g.moved&&next){
       if(g.kind==='draw'&&rectangles.length<MAX_CANVAS_RECTANGLES){const shape={...next,id:crypto.randomUUID()};writeShapes([...rectangles,shape]);setSelected(shape.id);setTool('cursor');}
       else if(g.kind==='move'||g.kind==='resize')writeShapes(rectangles.map(shape=>shape.id===next.id?next:shape));
     }
     showPreview(null);
+    showWritingPreview(null);
   }
-  function remove(){if(selected){writeShapes(rectangles.filter(shape=>shape.id!==selected));setSelected(null);}}
-  const worldHeight=Math.max(geometry.height,view.height-INSET*2,shapeBottom);
+  function remove(){
+    if(!selected||!editor||editor.isDestroyed||readOnly)return;
+    const region=writing.find(region=>region.id===selected);
+    if(region){let tr=closeHistory(editor.state.tr);editor.state.doc.forEach((node,pos)=>{if(node.type.name==='canvasRegion'&&node.attrs.id===selected)tr=tr.delete(pos,pos+node.nodeSize);});if(tr.docChanged)editor.view.dispatch(tr);}
+    else writeShapes(rectangles.filter(shape=>shape.id!==selected));
+    setSelected(null);
+  }
+  const worldHeight=Math.max(geometry.height,view.height-INSET*2,shapeBottom,geometry.bodyY+contentExtent+140);
+  const floatingCSS=writingPreview?`.notebook-app .notebook-workspace .editor-surface .canvas-region[data-canvas-region="${writingPreview.id}"]{left:${storedXToPaperX(writingPreview.x,geometry.bodyWidth)}px!important;top:${writingPreview.row*ROW_HEIGHT}px!important;--notebook-region-width:${storedXToPaperX(writingPreview.width,geometry.bodyWidth)}px!important}`:'';
   const visible={x:Math.max(0,(view.left-paperLeft)/zoom),y:Math.max(0,(view.top-INSET)/zoom),width:Math.max(0,(view.left+view.width-paperLeft)/zoom-Math.max(0,(view.left-paperLeft)/zoom)),height:Math.max(0,(view.top+view.height-INSET)/zoom-Math.max(0,(view.top-INSET)/zoom))};
   const map=notebookOverviewGeometry({width:paperWidth,height:worldHeight},visible,{width:116,height:148},8);
   const shown=rectangles.map(shape=>preview?.id===shape.id?preview:shape);
   if(preview?.id==='draft')shown.push(preview);
 
-  return <div className={`notebook-workspace${panning?' is-panning':''}`} data-tool={tool} onKeyDown={event=>{
+  return <div className={`notebook-workspace${panning?' is-panning':''}`} data-tool={effectiveTool} onKeyDown={event=>{
     if((event.target as HTMLElement).closest('.tiptap,input,textarea,select'))return;
     if(event.key==='Escape'){setSelected(null);setTool('cursor');}
     else if((event.key==='Delete'||event.key==='Backspace')&&selected&&!readOnly){event.preventDefault();remove();}
     else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)editor?.commands.redo();else editor?.commands.undo();}
   }}>
-    <div className="writing-scroll notebook-viewport" ref={viewport} tabIndex={0} aria-label="Notebook page" data-tool={tool} onPointerDownCapture={down} onPointerMove={move} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)}>
+    <div className="writing-scroll notebook-viewport" ref={viewport} tabIndex={0} aria-label="Notebook page" data-tool={effectiveTool} onPointerDownCapture={down} onPointerMove={move} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)}>
       <div className="notebook-extent" style={{position:'relative',width:Math.max(view.width,paperWidth*zoom+INSET*2),height:worldHeight*zoom+INSET*2}}>
         <div className="notebook-scale" style={{position:'absolute',left:paperLeft,top:INSET,width:paperWidth*zoom,height:worldHeight*zoom}}>
-          <div className="notebook-world" ref={world} data-canvas-zoom={zoom} style={{width:paperWidth,minHeight:Math.max(view.height-INSET*2,shapeBottom),transform:`scale(${zoom})`,transformOrigin:'0 0'} as CSSProperties}>
+          <div className="notebook-world" ref={world} data-canvas-zoom={zoom} style={{width:paperWidth,minHeight:Math.max(view.height-INSET*2,shapeBottom),'--notebook-region-unit':`${geometry.bodyWidth/940}px`,'--notebook-content-height':`${contentExtent}px`,transform:`scale(${zoom})`,transformOrigin:'0 0'} as CSSProperties}>
+            {floatingCSS&&<style>{floatingCSS}</style>}
             {children}
+            {!readOnly&&writing.map((region,index)=>{
+              const r=writingPreview?.id===region.id?{...region,...writingPreview}:region;
+              const x=storedXToPaperX(r.x,geometry.bodyWidth);
+              return <div key={r.id} data-floating-writing={r.id} data-at-edge={x<28?"true":undefined} className={`notebook-floating-frame${selected===r.id?' is-selected':''}${hoveredWriting===r.id?' is-hovered':''}${writingPreview?.id===r.id?' is-moving':''}`} style={{left:geometry.bodyX+x,top:geometry.bodyY+r.row*ROW_HEIGHT,width:storedXToPaperX(r.width,geometry.bodyWidth),height:r.height}}>
+                <button type="button" className="notebook-writing-grip" aria-label={`Move writing ${index+1}`} title="Drag writing" onPointerDown={event=>begin(event,'move-writing',undefined,region)}><GripVertical size={16}/></button>
+                <button type="button" className="notebook-writing-resize" aria-label={`Resize writing ${index+1}`} title="Change wrapping width" onPointerDown={event=>begin(event,'resize-writing',undefined,region)}/>
+              </div>;
+            })}
             <div className="notebook-shape-layer" style={{left:geometry.bodyX,top:geometry.bodyY,width:geometry.bodyWidth,height:Math.max(0,worldHeight-geometry.bodyY)}}>
               {shown.map((shape,index)=>{
                 const width=storedXToPaperX(shape.width,geometry.bodyWidth),height=shape.heightRows*ROW_HEIGHT;
@@ -221,8 +337,8 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
       </div>
     </div>
     <div className="notebook-tools" role="toolbar" aria-label="Page tools" aria-orientation="vertical">
-      {([{id:'cursor',label:'Cursor',Icon:MousePointer2},{id:'hand',label:'Pan',Icon:Hand},{id:'rectangle',label:'Rectangle',Icon:Square}] as const).map(({id,label,Icon})=><button key={id} type="button" aria-label={label} title={label} aria-pressed={tool===id} disabled={id==='rectangle'&&readOnly} onClick={()=>{setTool(id);setSelected(null);editor?.commands.blur();}}><Icon size={18}/></button>)}
-      <hr/><button type="button" aria-label="Undo" title="Undo" disabled={readOnly||!history.undo} onClick={()=>editor?.commands.undo()}><Undo2 size={17}/></button><button type="button" aria-label="Redo" title="Redo" disabled={readOnly||!history.redo} onClick={()=>editor?.commands.redo()}><Redo2 size={17}/></button><button type="button" aria-label="Delete selected rectangle" title="Delete selected rectangle" disabled={readOnly||!selected} onClick={remove}><Trash2 size={17}/></button>
+      {([{id:'cursor',label:'Cursor',key:'1',Icon:MousePointer2},{id:'text',label:'Text',key:'2',Icon:Type},{id:'hand',label:'Pan',key:'Space',Icon:Hand},{id:'rectangle',label:'Rectangle',key:'',Icon:Square}] as const).map(({id,label,key,Icon})=><button key={id} type="button" aria-label={label} aria-keyshortcuts={key||undefined} title={`${label}${key?` (${key})`:''}`} aria-pressed={effectiveTool===id} disabled={(id==='rectangle'||id==='text')&&readOnly} onClick={()=>switchTool(id)}><Icon size={18}/>{key&&<kbd className="notebook-tool-key" aria-hidden="true">{key}</kbd>}</button>)}
+      <hr/><button type="button" aria-label="Undo" title="Undo" disabled={readOnly||!history.undo} onClick={()=>editor?.commands.undo()}><Undo2 size={17}/></button><button type="button" aria-label="Redo" title="Redo" disabled={readOnly||!history.redo} onClick={()=>editor?.commands.redo()}><Redo2 size={17}/></button><button type="button" aria-label="Delete selected object" title="Delete selected object" disabled={readOnly||!selected} onClick={remove}><Trash2 size={17}/></button>
     </div>
     <div className="notebook-navigation">
       <button type="button" className="notebook-overview" aria-label="Page overview; drag to pan" title="Drag to pan" onPointerDown={event=>{if(event.button!==0||!viewport.current)return;event.preventDefault();event.currentTarget.setPointerCapture(event.pointerId);overviewGesture.current={pointer:event.pointerId,client:{x:event.clientX,y:event.clientY},scroll:{x:viewport.current.scrollLeft,y:viewport.current.scrollTop},scale:{x:map.scale*(event.currentTarget.clientWidth/116),y:map.scale*(event.currentTarget.clientHeight/148)},zoom};}} onPointerMove={event=>{

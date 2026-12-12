@@ -8,7 +8,7 @@ import { AnnotationDocument, CorrectionAnchor, CorrectionPoint, ReviewAnchor, an
 import { documentText, textDocument, type Review } from '../lib/model.ts';
 import { validateDocument } from '../lib/server.ts';
 import { validateAnnotationReferences } from '../lib/annotations.ts';
-import { CanvasRegion } from '../components/canvas-region.ts';
+import { CanvasDocument, CanvasRegion } from '../components/canvas-region.ts';
 
 const schema=getSchema([StarterKit,AnnotationDocument,CorrectionAnchor,ReviewAnchor,CorrectionPoint]);
 const marks=[{type:'correctionAnchor',attrs:{reviewId:'r',correctionId:'c'}},{type:'reviewAnchor',attrs:{reviewId:'r'}}];
@@ -206,7 +206,7 @@ test('rendered correction anchors expose the same opaque identity as the annotat
   assert.equal(output[1]['data-correction-id'],'r_c');
 });
 
-const canvasSchema=getSchema([StarterKit,AnnotationDocument,CanvasRegion,CorrectionAnchor,ReviewAnchor,CorrectionPoint]);
+const canvasSchema=getSchema([StarterKit.configure({document:false,trailingNode:false}),CanvasDocument,AnnotationDocument,CanvasRegion,CorrectionAnchor,ReviewAnchor,CorrectionPoint]);
 function crossRegionSession(){
   const textMarks=[{type:'correctionAnchor',attrs:{reviewId:'r',correctionId:'c'}},{type:'reviewAnchor',attrs:{reviewId:'r'}}];
   return session(canvasSchema.nodeFromJSON({type:'doc',attrs:{annotations:{version:1,initializedReviewIds:['r:marked','r:reviewed']},canvas:{version:1,rectangles:[]}},content:[
