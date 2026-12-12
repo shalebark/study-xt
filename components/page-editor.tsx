@@ -41,13 +41,26 @@ type ReviewMarkerState = { targets: MarkedTarget[]; decorations: DecorationSet }
 const reviewMarkerKey = new PluginKey<ReviewMarkerState>('notebook-review-targets');
 
 function reviewCheckDecorations(doc: ProseMirrorNode, targets: MarkedTarget[]): DecorationSet {
+  const pending = new Set(targets.filter(target => !target.reviewed).map(target => target.reviewId));
+  const passages: Decoration[] = [];
+  doc.descendants((node, position) => {
+    if (!node.isText && node.type.name !== 'hardBreak') return;
+    for (const mark of node.marks) {
+      if (mark.type.name === 'reviewAnchor' && pending.has(mark.attrs.reviewId)) {
+        passages.push(Decoration.inline(position, position + node.nodeSize, {
+          class: 'review-pending-passage', title: 'Marked for review',
+          'data-review-id': mark.attrs.reviewId,
+        }));
+      }
+    }
+  });
   const positions = new Map<number, MarkedTarget>();
   for (const binding of editorBindings(doc)) {
     if (binding.type !== 'reviewAnchor') continue;
     const target = targets.find(target => target.reviewId === binding.reviewId);
-    if (target) positions.set(binding.to, target);
+    if (target?.reviewed) positions.set(binding.to, target);
   }
-  return DecorationSet.create(doc, [...positions].map(([position, target]) => Decoration.widget(position, () => {
+  return DecorationSet.create(doc, [...passages, ...[...positions].map(([position, target]) => Decoration.widget(position, () => {
     const check = document.createElement('span');
     check.className = `review-selection-check${target.reviewed ? ' is-reviewed' : ''}`;
     check.textContent = '✓';
@@ -57,7 +70,7 @@ function reviewCheckDecorations(doc: ProseMirrorNode, targets: MarkedTarget[]): 
     check.setAttribute('aria-label', check.title);
     check.setAttribute('data-review-id', target.reviewId);
     return check;
-  }, { side: 1, key: target.reviewId })));
+  }, { side: 1, key: target.reviewId }))]);
 }
 
 const ReviewChecks = Extension.create({
