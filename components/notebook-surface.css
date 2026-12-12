@@ -35,6 +35,22 @@
   background-clip:content-box;
 }
 .notebook-world>.notebook-paper { width:100%; max-width:none; margin:0; }
+/* A light cut-paper seam frames the writing without consuming its width. */
+.notebook-world>.notebook-paper::before {
+  content:"";
+  position:absolute;
+  top:-14px;
+  right:-14px;
+  bottom:0;
+  left:-14px;
+  pointer-events:none;
+  border:1px solid #b9b6a98a;
+  border-bottom:0;
+  border-radius:3px 5px 0 0 / 4px 2px 0 0;
+  box-shadow:inset 1px 0 0 #ffffffb0,inset -1px 0 0 #ffffff90,inset 0 1px 0 #ffffffb0;
+  filter:drop-shadow(0 0 1.5px #57513e12);
+}
+.notebook-world>.teacher-paper::before { top:-30px; }
 
 .notebook-viewport[data-tool="hand"],
 .notebook-workspace[data-tool="hand"] .notebook-viewport { cursor:grab; touch-action:none; }
