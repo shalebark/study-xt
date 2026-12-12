@@ -48,7 +48,7 @@ function selectionAppearance(editor: Editor): Pick<SelectionState, 'active' | 'c
 
 export default function EditorMenus({ editor, page, flush, allowEditing }: EditorMenusProps) {
   const [portalHost,setPortalHost] = useState<HTMLElement|null>(null);
-  useEffect(()=>{setPortalHost(editor?.view.dom.closest<HTMLElement>('.canvas-app') ?? null);},[editor]);
+  useEffect(()=>{setPortalHost(editor?.view.dom.closest<HTMLElement>('.notebook-app') ?? document.body);},[editor]);
   const [selection, setSelection] = useState<SelectionState | null>(null);
   const [hover, setHover] = useState<{ left: number; top: number; label: string } | null>(null);
   const selectionRef = useRef<SelectionState | null>(null);
@@ -300,6 +300,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       dismissedSelection.current = `${editor.state.selection.from}:${editor.state.selection.to}`;
       setHover(null); setContext(null); setSelection(null); setColorMenu(null); selectionRef.current = null;
     };
+    const onEditorLayout = () => { setHover(null); dismissOutside(); };
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('pointermove', onHover);
     dom.addEventListener('pointerleave', clearHover);
@@ -317,6 +318,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     document.addEventListener('selectionchange', scheduleSelection);
     window.addEventListener('resize', scheduleSelection);
     window.addEventListener('scroll', onWritingScroll, true);
+    window.addEventListener('notebook:canvas-layout', onEditorLayout);
     editor.on('selectionUpdate', scheduleSelection);
     editor.on('transaction', scheduleSelection);
     return () => {
@@ -338,6 +340,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       document.removeEventListener('selectionchange', scheduleSelection);
       window.removeEventListener('resize', scheduleSelection);
       window.removeEventListener('scroll', onWritingScroll, true);
+      window.removeEventListener('notebook:canvas-layout', onEditorLayout);
       editor.off('selectionUpdate', scheduleSelection);
       editor.off('transaction', scheduleSelection);
     };

@@ -41,7 +41,7 @@ export default function WritingCaret({ editor }: { editor: Editor | null }) {
     for (const [target, name, listener, capture] of listeners) target.addEventListener(name, listener, capture);
     const resize = new ResizeObserver(schedule);
     resize.observe(dom);
-    const zoomHost = dom.closest<HTMLElement>('.canvas-paper[data-canvas-zoom]');
+    const zoomHost = dom.closest<HTMLElement>('[data-canvas-zoom]');
     const zoom = zoomHost ? new MutationObserver(schedule) : null;
     if (zoomHost) zoom?.observe(zoomHost, { attributes: true, attributeFilter: ['data-canvas-zoom'] });
     schedule();

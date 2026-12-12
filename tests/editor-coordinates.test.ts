@@ -5,14 +5,14 @@ import { annotationRect, layoutCorrectionAnnotations } from '../lib/correction-l
 
 const host = (scale: string | null, left = 120, top = -80) => ({
   closest: (selector: string) => {
-    assert.equal(selector, '.canvas-paper[data-canvas-zoom]');
+    assert.equal(selector, '[data-canvas-zoom]');
     return scale === null ? null : { getAttribute: () => scale };
   },
   getBoundingClientRect: () => ({ left, top }),
   clientLeft: 3, clientTop: 2, scrollLeft: 11, scrollTop: 27,
 }) as unknown as HTMLElement;
 
-test('reads the closest canvas world scale and safely falls back outside it', () => {
+test('reads the closest zoom world independent of notebook/canvas classes and falls back outside it', () => {
   assert.equal(editorScale(host('0.5')), 0.5);
   assert.equal(editorScale(host('1.75')), 1.75);
   assert.equal(editorScale(host(null)), 1);

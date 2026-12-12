@@ -7,6 +7,8 @@ The current delivery is the browser app. Desktop and mobile should share the sam
 | Area | Desktop browser | Mobile/tablet browser |
 | --- | --- | --- |
 | Writing | Single-line Enter, natural wrapping, Markdown typing, selected-text formatting and native undo/redo | The same document and controls, with touch selection and the system keyboard |
+| Navigation | Wide continuous paper, cursor/hand tools, local pan/zoom and drag-to-pan overview | The same responsive page and navigation model; real-device touch checks remain outstanding |
+| Rectangles | Draw, select, move, resize and delete paper annotations; undo/redo document edits | The same stored shapes and permissions; phone-sized geometry is checked, physical gestures remain unverified |
 | Japanese input | Native IME; composing text must not trigger slash commands | Native Japanese keyboard/IME; conversion, prediction and selection must remain under the keyboard's control |
 | Pen input | Deferred; typing is the current input flow | Deferred; existing ink records remain readable |
 | Review | Select a passage, mark it contextually, show a margin check; immutable context | The same passage target and saved submission |
@@ -22,17 +24,23 @@ Pen and stylus input is deferred at the learner's request. Handwritten typefaces
 
 There is one editable page and no reviewed-copy switch. Opaque document bindings attach immutable teacher results to current writing; text edits remove affected bindings in the same native history event. Ctrl/Command+Z restores words and marks, and Ctrl/Command+Shift+Z redoes the edit. Latin and Japanese text need suitable local font coverage; an offline visit must not fall back to a different line rhythm because a remote font is unavailable. Slash-command handling ignores composition events and IME key code 229. Its focused editor exposes the active command to assistive technology. Document serialization is deferred briefly and flushed on blur, page switches, page hiding and explicit review/copy actions.
 
-New ordinary writing uses one hard line break per Enter without paragraph gaps; visual wrapping does not insert stored newlines. The default is 16px and selected text supports every size from 8px to 36px. Preserve original Caveat English handwriting and Zen Kurenaido Japanese, with Klee One for teacher writing. Supported browsers use a native underline caret; unsupported browsers retain their standard native caret. Real-device caret and IME checks remain necessary before claiming identical platform behavior. Existing review snapshots retain their original text-offset convention.
+New ordinary writing uses one hard line break per Enter without paragraph gaps; visual wrapping does not insert stored newlines. The default is 16px and selected text supports every size from 8px to 36px. Preserve original Caveat English handwriting and Zen Kurenaido Japanese, with Klee One for teacher writing. Page zoom changes the camera rather than the stored font size: browser QA confirmed computed 16px writing at 120% view zoom. Real-device caret and IME checks remain necessary before claiming identical platform behavior. Existing review snapshots retain their original text-offset convention.
 
-## Vertical canvas branch
+## Continuous notebook navigation
 
-The optional `/canvas` route shares the existing page, sources, permissions, review anchors and offline queue with the original `/` notebook. Fixed-width paper extends vertically; independently placed writing wraps at its own right edge and snaps to 30px rows when moved. Layout and rectangles are stored as document metadata, with ordinary blocks retained for rollback compatibility.
+The default `/` interface is a wide continuous notebook. `/canvas` aliases that same interface, and the former mode-switch link is removed. The earlier spatial-writing version is preserved in Git on `codex/vertical-canvas-experiment`; the continuous notebook direction is on `codex/notebook-navigation`.
 
-Desktop uses a side move grip, cursor/hand/rectangle tools, middle-button pan, zoom, overview navigation and return-to-writing. Narrow browser layouts keep these controls reachable with touch-sized buttons. This is browser parity, not a native desktop or mobile release; touch pan, Japanese IME and on-screen keyboard behavior still need physical-device testing. Existing writing, pencil marks and teacher overlays share one transformed paper coordinate frame.
+Cursor, hand/pan, rectangle, undo, redo and delete controls sit at the lower left. The overview and zoom controls sit at the lower right. Dragging the overview pans the page; a click with no drag does not move it. Zoom and pan stay local to the device and outside document history. Writing, pencil marks and teacher feedback share the same page transform.
+
+Rectangles are document annotations with a 940-unit normalized horizontal basis and a writing-body origin below the title. Responsive layouts project their horizontal position and width onto the available writing width; vertical positions remain `row × 30px`. These shapes stay on the paper when text reflows. The text itself stays in ordinary document blocks, while legacy placement metadata remains separate from the writing and immutable review snapshots.
+
+Desktop and phone-sized browser viewport geometry has been checked. Browser QA also verified overview dragging, click-without-drag behavior and unchanged computed font sizes under page zoom. These checks do not establish physical touch, mobile Japanese IME or on-screen keyboard parity, and they do not constitute a native app release.
 
 ## Verification before platform claims
 
-- Check a wide desktop viewport and a narrow phone viewport with no horizontal overflow, reachable correction notes and usable source controls.
+- Check wide desktop and narrow phone viewports for unintended page-level overflow. Keep paper panning inside its viewport, with reachable correction notes and usable source controls.
+- Pan and zoom the notebook, drag the overview, and click it without dragging. Confirm only a drag changes overview navigation and that stored font sizes remain unchanged.
+- Draw, move, resize, delete, undo and redo rectangles. Confirm the writing remains continuous and teacher-page annotations cannot be edited by the student.
 - Compose and convert actual Japanese text; confirm Enter chooses an IME candidate without executing a slash command. Repeat with a mobile Japanese keyboard on a real device.
 - Use keyboard navigation through formatting controls, page navigation and source actions. Confirm dialogs trap focus, restore it on close and remain usable above a phone keyboard.
 - Before reintroducing pen input, test finger scrolling, second touches, cancellation and palm handling on real hardware.

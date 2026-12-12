@@ -29,12 +29,14 @@ const rectFromDOM = (rect: DOMRect | DOMRectReadOnly, origin?: EditorCoordinateF
 
 function documentGeometry(host: HTMLElement, writingDOM: HTMLElement): { origin: EditorCoordinateFrame; bounds: AnnotationRect; writing: AnnotationRect } {
   const origin = editorCoordinateFrame(host), writing = rectFromDOM(writingDOM.getBoundingClientRect(), origin);
-  const paper = writingDOM.closest<HTMLElement>('.canvas-paper');
-  if (paper) {
-    const page = rectFromDOM(paper.getBoundingClientRect(), origin);
+  const world = writingDOM.closest<HTMLElement>('[data-canvas-zoom]');
+  if (world) {
+    const page = rectFromDOM(world.getBoundingClientRect(), origin);
     const top = writing.top - LABEL_LINE - 8;
     const bottom = Math.max(writing.bottom, writing.top + writingDOM.scrollHeight, page.bottom) + LABEL_LINE * 4;
-    return { origin, writing, bounds: annotationRect(page.left + 9, top, Math.max(10, paper.clientWidth - 18), bottom - top) };
+    // The continuous notebook's world includes margin whitespace outside the
+    // text body. Keep it available at every zoom, independent of the viewport.
+    return { origin, writing, bounds: annotationRect(page.left + world.clientLeft + 9, top, Math.max(10, world.clientWidth - 18), bottom - top) };
   }
   const scrollport = writingDOM.closest<HTMLElement>('.writing-scroll') ?? document.documentElement;
   const clipping = scrollport.getBoundingClientRect();
@@ -199,7 +201,7 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(dom);
-    const zoomHost = dom.closest<HTMLElement>('.canvas-paper[data-canvas-zoom]');
+    const zoomHost = dom.closest<HTMLElement>('[data-canvas-zoom]');
     const zoom = zoomHost ? new MutationObserver(() => { closeExplanation(); schedule(); }) : null;
     if (zoomHost) zoom?.observe(zoomHost, { attributes: true, attributeFilter: ['data-canvas-zoom'] });
     editor.on('transaction', transaction);

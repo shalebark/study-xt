@@ -28,6 +28,7 @@ export { copyPage } from '../lib/clipboard.ts';
 export interface PageEditorProps {
   page: Page;
   canvas?: boolean;
+  onEditor?: (editor:Editor|null) => void;
   readOnly: boolean;
   onChange: (doc: DocNode) => void;
   showCorrections: boolean;
@@ -89,7 +90,7 @@ const InkImage = Image.extend({
 
 type SlashMenu = { from: number; to: number; query: string; left: number; top: number };
 
-function EditorSession({ page, readOnly, onChange, showCorrections, pendingReviewTargets = [], canvas = false }: PageEditorProps) {
+function EditorSession({ page, readOnly, onChange, showCorrections, pendingReviewTargets = [], canvas = false, onEditor }: PageEditorProps) {
   const markedTargets = useMemo(() => {
     const targets = new Map<string, MarkedTarget>();
     for (const item of page.reviews) if (item.target) targets.set(item.id, { reviewId: item.id, target: item.target, snapshotText: item.snapshotText, reviewed: item.status === 'reviewed' });
@@ -185,6 +186,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     onBlur: flush,
   });
   editorRef.current = editor;
+  useEffect(()=>{onEditor?.(editor);return()=>onEditor?.(null);},[editor,onEditor]);
 
   useEffect(() => {
     if (editor) editor.view.dispatch(editor.state.tr.setMeta(reviewMarkerKey, markedTargets));

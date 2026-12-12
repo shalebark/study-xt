@@ -16,9 +16,9 @@ export interface EditorRect {
 
 type RectInput = Pick<EditorRect, 'left' | 'top' | 'width' | 'height'>;
 
-/** Canvas zoom is a world transform; computed styles remain in world CSS pixels. */
+/** Notebook and canvas zoom are world transforms; computed styles stay in CSS pixels. */
 export function editorScale(element: Element | null): number {
-  const value = Number(element?.closest('.canvas-paper[data-canvas-zoom]')?.getAttribute('data-canvas-zoom'));
+  const value = Number(element?.closest('[data-canvas-zoom]')?.getAttribute('data-canvas-zoom'));
   return Number.isFinite(value) && value > 0 ? value : 1;
 }
 

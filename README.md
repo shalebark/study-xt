@@ -1,12 +1,13 @@
 # study-xt
 
-A browser-first Japanese study notebook. Write on one ruled paper surface, attach sources, select a passage for review, and receive red-pen corrections on that editable page. Teacher marks sit above the words when space permits, or nearby to the right. Editing corrected text removes its marks; native undo/redo restores them. Teacher notes are readable by the learner and writable only through the teacher API/MCP credential.
+A browser-first Japanese study notebook. Write continuously on a wide ruled page, attach sources, select a passage for review, and receive red-pen corrections on that editable page. Teacher marks sit above the words when space permits, or nearby to the right. Editing corrected text removes its marks; native undo/redo restores them. Teacher notes are readable by the learner and writable only through the teacher API/MCP credential.
 
 ## First version
 
 - Hover/focus side-folder drawers for page creation, nesting and search; a matching Sources drawer on the right.
 - Markdown editing shortcuts and a selection toolbar for weight, underline, font, color, size and highlight.
 - Traditional one-line Enter and natural wrapping, with 16px default writing and selectable 8–36px sizes. Student and teacher writing use distinct local handwriting fonts.
+- Page pan/zoom, rectangle annotations and a drag-to-pan overview, with a compact tool strip at the lower left.
 - Right-click copy/paste controls, including selected copying without teacher corrections.
 - Selected-passage reviews with red margin checks, nearby corrections and local explanation popovers; no separate reviewed-copy mode.
 - Read-only teacher pages and sources, enforced on the server.
@@ -16,15 +17,17 @@ A browser-first Japanese study notebook. Write on one ruled paper surface, attac
 
 The browser is the current product surface. Typing is the focus; pen/stylus input is deferred. Handwritten fonts and ruled paper remain part of the visual style. Desktop/mobile share its data and interaction contracts; native binaries are not part of this iteration. See `docs/platform-parity.md`.
 
-## Vertical canvas experiment
+## Notebook navigation
 
-`/canvas` opens the separate canvas interface; `/` retains the original notebook. This experiment is on `codex/vertical-canvas-experiment`, with `codex/notebook-before-vertical-canvas` preserving the starting revision.
+`/` opens the wide, continuous notebook. `/canvas` is a compatibility alias for the same interface; there is no mode-switch link. This direction is on `codex/notebook-navigation`. The earlier spatial-writing experiment remains in Git on `codex/vertical-canvas-experiment`, with its starting revision preserved on `codex/notebook-before-vertical-canvas`.
 
-Click unused ruled paper to start writing at that horizontal position. Enter continues beneath the same starting point. Writing wraps at the paper's right edge; drag its small side grip to move it, snapping vertically by one 30px ruled row. The corner grip changes wrapping width. Writing and shapes may overlap without pushing anything aside.
+Writing flows through the note with ordinary line breaks and wrapping. The lower-left tools select the text cursor, hand/pan or rectangle tool, followed by undo, redo and deletion of a selected rectangle. Rectangles can be moved and resized without rearranging the writing. Teacher pages retain the same read-only permissions.
 
-The small tool strip provides cursor, hand and rectangle modes, with undo, redo and deletion. Middle mouse also pans. Zoom buttons and Ctrl/Command+wheel change the view without changing stored font sizes. The bottom-right overview navigates the vertical page; Return to writing restores the cursor and centers the last writing area. The paper has bounded width and extends down as needed. Mobile browser controls use the same document; real-device IME and touch testing remain outstanding.
+Zoom controls and Ctrl/Command+wheel change the local view. The lower-right overview pans by dragging; clicking without dragging leaves the view unchanged. View position and zoom are device-local preferences. They do not change stored font sizes, create document edits or add undo steps. Browser QA confirmed the writing still has a computed 16px size at 120% view zoom.
 
-Canvas placement and rectangles are metadata. Stored writing remains ordinary blocks so an older notebook renderer can still read every word. Review snapshots and text offsets retain their existing meaning, and moving or resizing a writing area preserves its annotation bindings. Editing within the original notebook keeps valid placement metadata; changing its top-level block structure resets text grouping while retaining shape metadata. The next canvas visit regroups that text into one area.
+Rectangle annotations remain in document metadata. Horizontal positions and widths use a normalized 940-unit basis, projected onto the responsive writing width; their origin is the writing body, below the title. Vertical positions use 30px rows. Rectangles stay attached to paper coordinates when text reflows. Stored writing remains ordinary blocks, preserving readable text across older notebook renderers and keeping review snapshots and text offsets intact.
+
+Desktop and phone-sized browser geometry, overview dragging and click-without-drag behavior have been checked. Physical mobile touch, Japanese IME and on-screen keyboard behavior remain unverified.
 
 ## Development
 
