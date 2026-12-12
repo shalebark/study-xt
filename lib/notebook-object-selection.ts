@@ -29,6 +29,21 @@ function normalizedSelection(selection:NotebookObjectSelection|null, doc:ProseMi
   return { ranges,regionIds:[...new Set(selection.regionIds.filter(id => typeof id === 'string' && id.length > 0))] };
 }
 
+/** Explicitly retain selected writing through a known cleanup transaction. */
+export function mapNotebookObjectSelection(selection:NotebookObjectSelection|null, transaction:Transaction):NotebookObjectSelection {
+  const original=normalizedSelection(selection,transaction.before);
+  const ranges=original.ranges.flatMap(range=>{
+    const from=transaction.mapping.map(range.from,1),to=transaction.mapping.map(range.to,-1);
+    return to>from?[{from,to}]:[];
+  });
+  const existingIds=new Set<string>();
+  transaction.doc.forEach(node=>{
+    if(node.type.name==='notebookFlow')existingIds.add('flow');
+    else if(node.type.name==='canvasRegion'&&typeof node.attrs.id==='string')existingIds.add(node.attrs.id);
+  });
+  return normalizedSelection({ranges,regionIds:original.regionIds.filter(id=>existingIds.has(id))},transaction.doc);
+}
+
 /** View state only: native caret/selection, document content and history stay intact. */
 export function setNotebookObjectSelection(transaction:Transaction, selection:NotebookObjectSelection|null):Transaction {
   return transaction.setMeta(notebookObjectSelectionKey,selection).setMeta('addToHistory',false);

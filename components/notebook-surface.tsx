@@ -7,8 +7,8 @@ import { TextSelection, type Transaction } from '@tiptap/pm/state';
 import { Hand, MousePointer2, Type, Square, Minus, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
 import { canvasMetadata, ROW_HEIGHT, MAX_CANVAS_ROWS, MAX_CANVAS_REGIONS, MAX_CANVAS_RECTANGLES, type CanvasRectangle, type CanvasRegionAttributes } from '../lib/canvas.ts';
 import { notebookToolShortcut } from '../lib/notebook-shortcuts.ts';
-import { measureNotebookRegions, hitNotebookRegion, nearestNotebookLine, positionAtNotebookPoint, marqueeNotebookRegions, type NotebookRegion } from '../lib/notebook-regions.ts';
-import { notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection, type NotebookObjectSelection } from '../lib/notebook-object-selection.ts';
+import { measureNotebookRegions, hitNotebookRegion, nearestNotebookLine, positionAtNotebookPoint, wordRangeAtNotebookPoint, marqueeNotebookRegions, type NotebookRegion } from '../lib/notebook-regions.ts';
+import { mapNotebookObjectSelection, notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection, type NotebookObjectSelection } from '../lib/notebook-object-selection.ts';
 import { notebookEmptyRegionCleanupKey, pruneEmptyNotebookRegions } from '../lib/notebook-empty-regions.ts';
 import { clampNotebookZoom, overviewDragScrollDelta, paperXToStoredX, storedXToPaperX, notebookOverviewGeometry } from '../lib/notebook-navigation.ts';
 import type { DocNode, Page } from '../lib/model.ts';
@@ -154,7 +154,12 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
         for(let depth=$from.depth;depth>0;depth--)if($from.node(depth).type.name==='canvasRegion'){keepRegionId=$from.node(depth).attrs.id;break;}
       }
       const transaction=pruneEmptyNotebookRegions(editor.state,{keepRegionId});
-      if(transaction){editor.view.dispatch(transaction);editor.view.dispatch(closeHistory(editor.state.tr));}
+      if(transaction){
+        const selection=objectSelectionRef.current;
+        const mapped=selection?mapNotebookObjectSelection(selection,transaction):null;
+        editor.view.dispatch(transaction);editor.view.dispatch(closeHistory(editor.state.tr));
+        if(mapped&&(mapped.ranges.length||mapped.regionIds.length))selectObjects(mapped);
+      }
     };
     const queue=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(run);};
     const changed=({transaction}:{transaction:Transaction})=>{
@@ -306,7 +311,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     const at=point({x:event.clientX,y:event.clientY});
     const inside=at.x>=0&&at.x<=geometry.bodyWidth&&at.y>=0&&at.y<=geometry.bodyHeight;
     if(!inside){
-      if(effectiveTool==='cursor'&&!readOnly&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+      if((effectiveTool==='cursor'||effectiveTool==='text')&&!readOnly&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
         selectObjects(null);setSelected(null);
         begin(event,'select-paper',undefined,undefined,measureNotebookRegions(editor));
       }
@@ -328,7 +333,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
       if(!readOnly&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
         // Shift-click extends native selection instead of placing writing.
         if(event.shiftKey){setSelected(null);return;}
-        begin(event,'place');
+        begin(event,'place',undefined,undefined,regions);
       }
       return;
     }
@@ -354,7 +359,6 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     const delta={x:event.clientX-g.client.x,y:event.clientY-g.client.y};
     if(Math.hypot(delta.x,delta.y)>3)g.moved=true;
     if(g.kind==='pan'){viewport.current!.scrollLeft=g.scroll.x-delta.x;viewport.current!.scrollTop=g.scroll.y-delta.y;return;}
-    if(g.kind==='place')return;
     const at=point({x:event.clientX,y:event.clientY}),row=(y:number)=>clamp(Math.round(y/ROW_HEIGHT),0,MAX_CANVAS_ROWS);
     if(g.kind==='text-selection'&&g.region){
       const line=nearestNotebookLine([g.region],event.clientX,event.clientY);
@@ -363,7 +367,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
       const dx=clamp((at.x-g.start.x)/geometry.bodyWidth*940,-Math.min(...g.writings.map(item=>item.x)),Math.min(...g.writings.map(item=>940-item.x-item.inkWidth)));
       const dy=clamp(Math.round((at.y-g.start.y)/ROW_HEIGHT),-Math.min(...g.writings.map(item=>item.row)),Math.min(...g.writings.map(item=>MAX_CANVAS_ROWS-Math.ceil(item.height/ROW_HEIGHT)-item.row)));
       showWritingPreview(g.writings.map(item=>({...item,x:item.x+dx,row:item.row+dy,width:Math.min(item.width,940-item.x-dx)})));
-    }else if(g.kind==='select-paper'&&g.moved){
+    }else if((g.kind==='select-paper'||g.kind==='place')&&g.moved){
       setMarquee({left:Math.min(g.start.x,at.x),top:Math.min(g.start.y,at.y),width:Math.abs(at.x-g.start.x),height:Math.abs(at.y-g.start.y)});
     }else if(g.kind==='draw'){
       const x=clamp(paperXToStoredX(Math.min(g.start.x,at.x),geometry.bodyWidth),0,939),right=clamp(paperXToStoredX(Math.max(g.start.x,at.x),geometry.bodyWidth),x+1,940),top=row(Math.min(g.start.y,at.y));
@@ -387,7 +391,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
         if(line)focusWriting(positionAtNotebookPoint(editor!,g.region,line.row,g.client.x));
       }
     }
-    if(!cancel&&g.kind==='select-paper'&&editor){
+    if(!cancel&&(g.kind==='select-paper'||g.kind==='place'&&g.moved)&&editor){
       if(g.moved){
         const box={left:Math.min(g.client.x,event.clientX),top:Math.min(g.client.y,event.clientY),right:Math.max(g.client.x,event.clientX),bottom:Math.max(g.client.y,event.clientY)};
         const selection=marqueeNotebookRegions(editor,g.regions??[],box);
@@ -459,10 +463,18 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     event.preventDefault();
   }}>
     <div className="writing-scroll notebook-viewport" ref={viewport} tabIndex={0} aria-label="Notebook page" data-tool={effectiveTool} onPointerDownCapture={down} onPointerMove={move} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onDragStart={event=>{if(effectiveTool==='cursor'&&gesture.current)event.preventDefault();}} onDoubleClickCapture={event=>{
-      if(effectiveTool!=='cursor'||!editor||editor.isDestroyed||editor.view.composing||readOnly||(event.target as HTMLElement).closest('button,input,a,[contenteditable="false"]'))return;
+      if((effectiveTool!=='cursor'&&effectiveTool!=='text')||!editor||editor.isDestroyed||editor.view.composing||readOnly||(event.target as HTMLElement).closest('button,input,a,[contenteditable="false"]'))return;
       const at=point({x:event.clientX,y:event.clientY});if(at.y<0||at.y>geometry.bodyHeight||at.x<0||at.x>geometry.bodyWidth)return;
-      const line=nearestNotebookLine(measureNotebookRegions(editor),event.clientX,event.clientY);
-      if(line){event.preventDefault();event.stopPropagation();focusWriting(line.position);}
+      const regions=measureNotebookRegions(editor),ink=hitNotebookRegion(regions,event.clientX,event.clientY);
+      if(ink){
+        const target=(event.target as HTMLElement).closest('.canvas-region,.notebook-flow');
+        if(effectiveTool==='text'&&target===ink.region.element)return;
+        const word=wordRangeAtNotebookPoint(editor,ink.region,ink.row,event.clientX);
+        if(word){event.preventDefault();event.stopPropagation();focusWriting(word.to,word.from);}
+      }else if(effectiveTool==='cursor'){
+        const line=nearestNotebookLine(regions,event.clientX,event.clientY);
+        if(line){event.preventDefault();event.stopPropagation();focusWriting(line.position);}
+      }
     }}>
       <div className="notebook-extent" style={{position:'relative',width:Math.max(view.width,paperWidth*zoom+INSET*2),height:worldHeight*zoom+INSET*2}}>
         <div className="notebook-scale" style={{position:'absolute',left:paperLeft,top:INSET,width:paperWidth*zoom,height:worldHeight*zoom}}>

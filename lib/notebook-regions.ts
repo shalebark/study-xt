@@ -185,6 +185,69 @@ export function positionAtNotebookPoint(editor:Editor,region:NotebookRegion,row:
   return Math.max(row.from,Math.min(row.to,position));
 }
 
+/** Word selection for gestures whose native DOM target is blocked or overlapping. */
+export function wordRangeAtNotebookPoint(editor:Editor,region:NotebookRegion,row:NotebookRegionRow,x:number):{from:number;to:number}|null {
+  if(editor.isDestroyed||editor.view.composing||row.empty||row.kind==='image'||!Number.isFinite(x))return null;
+  let clicked:number|null=null,distance=Infinity,centerDistance=Infinity;
+  for(const run of rowRuns.get(row)??[]){
+    const offsets=graphemeOffsets(run.node),range=region.element.ownerDocument.createRange();
+    let first=lowerBound(offsets,run.start);
+    if(first>0&&offsets[first]>run.start)first--;
+    const last=lowerBound(offsets,run.end);
+    for(let index=first;index<last;index++){
+      range.setStart(run.node,offsets[index]);range.setEnd(run.node,offsets[index+1]);
+      const boxes=Array.from(range.getClientRects()).filter(rect=>finiteRect(rect)&&rect.top<row.bottom&&rect.bottom>row.top);
+      if(!boxes.length)continue;
+      const left=Math.min(...boxes.map(rect=>rect.left)),right=Math.max(...boxes.map(rect=>rect.right));
+      const gap=Math.max(left-x,0,x-right),center=Math.abs(x-(left+right)/2);
+      if(gap<distance||(gap===distance&&center<centerDistance)){
+        try{clicked=editor.view.posAtDOM(run.node,offsets[index]);distance=gap;centerDistance=center;}catch{}
+      }
+    }
+  }
+  if(clicked===null)return null;
+  const resolved=editor.state.doc.resolve(clicked);
+  if(!resolved.parent.isTextblock)return null;
+  const parentStart=resolved.start();
+  let context='',starts:number[]=[],ends:number[]=[],target:{text:string;starts:number[];ends:number[]}|null=null;
+  const finish=()=>{
+    if(context&&starts[0]<=clicked!&&ends[ends.length-1]>clicked!)target={text:context,starts,ends};
+    context='';starts=[];ends=[];
+  };
+  resolved.parent.forEach((node,offset)=>{
+    if(node.type.name==='correctionPoint')return;
+    if(!node.isText){finish();return;}
+    const text=node.text??'';
+    for(let index=0;index<text.length;index++){
+      const position=parentStart+offset+index;
+      if(text[index]==='\n'||text[index]==='\r'){finish();continue;}
+      context+=text[index];starts.push(position);ends.push(position+1);
+    }
+  });
+  finish();
+  // Callback mutation is not narrowed by TS; the context was selected by PM
+  // offsets, not DOM text-node boundaries, so formatting does not split words.
+  const chosen=target as {text:string;starts:number[];ends:number[]}|null;
+  if(!chosen)return null;
+  let index=lowerBound(chosen.starts,clicked);
+  if(chosen.starts[index]!==clicked)index=Math.max(0,index-1);
+  const mapped=(start:number,end:number)=>({from:chosen.starts[start],to:chosen.ends[end-1]});
+  if(typeof Intl.Segmenter==='function'){
+    const words=new Intl.Segmenter('ja',{granularity:'word'});
+    for(const part of words.segment(chosen.text)){
+      if(index<part.index||index>=part.index+part.segment.length)continue;
+      if(part.isWordLike)return mapped(part.index,part.index+part.segment.length);
+      break;
+    }
+    const clusters=new Intl.Segmenter('ja',{granularity:'grapheme'});
+    for(const part of clusters.segment(chosen.text))if(index>=part.index&&index<part.index+part.segment.length)return mapped(part.index,part.index+part.segment.length);
+  }else{
+    for(const match of chosen.text.matchAll(/[\p{L}\p{N}\p{M}_]+/gu))if(index>=match.index&&index<match.index+match[0].length)return mapped(match.index,match.index+match[0].length);
+    const start=codePointStart(chosen.text,index);return mapped(start,start+codePointLength(chosen.text,start));
+  }
+  return null;
+}
+
 /** Disjoint ranges remain disjoint; enclosing one row never selects a whole page. */
 export function marqueeNotebookRegions(editor:Editor,regions:NotebookRegion[],rectangle:NotebookRegionRect):NotebookMarqueeSelection {
   const rect=normalize(rectangle),ranges:NotebookMarqueeSelection['ranges']=[],regionIds:string[]=[];

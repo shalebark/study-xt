@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import { Schema, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { DecorationSet } from '@tiptap/pm/view';
-import { history, undoDepth } from '@tiptap/pm/history';
-import { getNotebookObjectSelection, notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection } from '../lib/notebook-object-selection.ts';
+import { closeHistory, history, undoDepth } from '@tiptap/pm/history';
+import { getNotebookObjectSelection, mapNotebookObjectSelection, notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection } from '../lib/notebook-object-selection.ts';
+import { pruneEmptyNotebookRegions } from '../lib/notebook-empty-regions.ts';
 
 const schema = new Schema({
   nodes:{
     doc:{ content:'block+' },
     paragraph:{ group:'block',content:'text*',toDOM:() => ['p',0] },
     canvasRegion:{ group:'block',content:'paragraph+',attrs:{ id:{ default:null } },toDOM:() => ['div',0] },
+    notebookFlow:{ group:'block',content:'paragraph+',toDOM:() => ['div',0] },
     text:{},
   },
 });
@@ -91,4 +93,44 @@ test('native caret changes preserve view state, while explicit null clears it wi
 test('state access is safe before the plugin is registered', () => {
   const state = EditorState.create({doc:schema.nodes.doc.create(null,paragraph('writing'))});
   assert.deepEqual(getNotebookObjectSelection(state),{ranges:[],regionIds:[]});
+});
+
+test('empty-region cleanup maps disjoint selected writing and removes only vanished region identities',()=>{
+  const flow=schema.nodes.notebookFlow.create(null,paragraph('primary'));
+  const emptyA=schema.nodes.canvasRegion.create({id:'empty-a'},schema.nodes.paragraph.create());
+  const writtenB=schema.nodes.canvasRegion.create({id:'written-b'},paragraph('alpha beta gamma'));
+  const emptyC=schema.nodes.canvasRegion.create({id:'empty-c'},schema.nodes.paragraph.create());
+  const doc=schema.nodes.doc.create(null,[flow,emptyA,writtenB,emptyC]);
+  const {state:initial,plugin}=makeState(doc);
+  const from=flow.nodeSize+emptyA.nodeSize+2;
+  const input={ranges:[{from,to:from+5},{from:from+11,to:from+16}],regionIds:['empty-a','written-b','empty-c']};
+  const before=JSON.stringify(input);
+  const selected=initial.apply(setNotebookObjectSelection(initial.tr,input));
+  const cleanup=pruneEmptyNotebookRegions(selected);
+  assert.ok(cleanup);
+  const mapped=mapNotebookObjectSelection(getNotebookObjectSelection(selected),cleanup);
+  assert.deepEqual(mapped,{ranges:[{from:from-emptyA.nodeSize,to:from+5-emptyA.nodeSize},{from:from+11-emptyA.nodeSize,to:from+16-emptyA.nodeSize}],regionIds:['written-b']});
+  assert.equal(JSON.stringify(input),before,'mapping must not mutate the caller selection');
+  let state=selected.apply(cleanup);
+  assert.deepEqual(getNotebookObjectSelection(state),{ranges:[],regionIds:[]},'ordinary document changes still clear stale view selection');
+  state=state.apply(closeHistory(state.tr));
+  state=state.apply(setNotebookObjectSelection(state.tr,mapped));
+  const painted=paintedRanges(state,plugin);
+  assert.deepEqual(painted,mapped.ranges);
+  assert.deepEqual(painted.map(range=>state.doc.textBetween(range.from,range.to)),['alpha','gamma']);
+  assert.equal(state.doc.textBetween(painted[0].to,painted[1].from),' beta ','the untouched gap must not enter a bounding-hull selection');
+  assert.equal(undoDepth(state),1,'restoring view selection must not create another undo event');
+});
+
+test('mapped selections drop deleted ranges and keep flow identity only while that top-level flow exists',()=>{
+  const flow=schema.nodes.notebookFlow.create(null,paragraph('main'));
+  const empty=schema.nodes.canvasRegion.create({id:'empty'},schema.nodes.paragraph.create());
+  const doc=schema.nodes.doc.create(null,[flow,empty]);
+  const {state}=makeState(doc);
+  const cleanup=pruneEmptyNotebookRegions(state);
+  assert.ok(cleanup);
+  assert.deepEqual(mapNotebookObjectSelection({ranges:[{from:flow.nodeSize+1,to:doc.content.size-1}],regionIds:['flow','empty','unknown','flow']},cleanup),{ranges:[],regionIds:['flow']});
+  assert.deepEqual(mapNotebookObjectSelection(null,cleanup),{ranges:[],regionIds:[]});
+  const withoutFlow=state.tr.delete(0,flow.nodeSize);
+  assert.deepEqual(mapNotebookObjectSelection({ranges:[],regionIds:['flow','empty']},withoutFlow),{ranges:[],regionIds:['empty']});
 });

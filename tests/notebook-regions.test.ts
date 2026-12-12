@@ -3,12 +3,13 @@ import test from 'node:test';
 import { getSchema, type Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { NotebookDocument, NotebookFlow, CanvasRegion } from '../components/canvas-region.ts';
-import { hitNotebookRegion, marqueeNotebookRegions, measureNotebookRegions, nearestNotebookLine, positionAtNotebookPoint } from '../lib/notebook-regions.ts';
+import { CorrectionPoint } from '../lib/annotation-editor.ts';
+import { hitNotebookRegion, marqueeNotebookRegions, measureNotebookRegions, nearestNotebookLine, positionAtNotebookPoint, wordRangeAtNotebookPoint } from '../lib/notebook-regions.ts';
 
 // Browser layout is deterministic here; PM nodes/positions use the real schema.
 type Box={left:number;top:number;right:number;bottom:number;width:number;height:number};
 const box=(left:number,top:number,width:number,height:number):Box=>({left,top,width,height,right:left+width,bottom:top+height});
-interface Run {text?:string;br?:boolean;wrap?:number;glyphHeight?:number;glyphTop?:number;excluded?:boolean;hidden?:boolean}
+interface Run {text?:string;br?:boolean;point?:boolean;marks?:{type:string}[];wrap?:number;glyphHeight?:number;glyphTop?:number;excluded?:boolean;hidden?:boolean}
 interface Paragraph {top?:number;runs:Run[]}
 interface Definition {x?:number;row?:number;width?:number;paragraphs:Paragraph[]}
 class ElementLayout {
@@ -46,10 +47,10 @@ class DocumentLayout {
   createRange(){return new RangeLayout();}
   createTreeWalker(element:ElementLayout){const nodes:TextLayout[]=[];const walk=(el:ElementLayout)=>{nodes.push(...el.texts);el.children.forEach(walk);};walk(element);let index=0;return {nextNode:()=>nodes[index++]??null};}
 }
-const schema=getSchema([StarterKit.configure({document:false,trailingNode:false}),NotebookDocument,NotebookFlow,CanvasRegion]);
+const schema=getSchema([StarterKit.configure({document:false,trailingNode:false}),NotebookDocument,NotebookFlow,CanvasRegion,CorrectionPoint]);
 function fixture(definitions:Definition[],zoom=1){
   const origin={x:100,y:200},owner=new DocumentLayout(zoom),nodeDOM=new Map<number,ElementLayout>(),carets=new Map<number,Box>();
-  const content=definitions.map((region,index)=>({type:index?'canvasRegion':'notebookFlow',attrs:{x:region.x??0,row:region.row??0,width:region.width??940,...(index?{id:`00000000-0000-4000-8000-${String(index).padStart(12,'0')}`}:{})},content:region.paragraphs.map(paragraph=>({type:'paragraph',content:paragraph.runs.flatMap(run=>run.excluded?[]:run.br?[{type:'hardBreak'}]:run.text?[{type:'text',text:run.text}]:[])}))}));
+  const content=definitions.map((region,index)=>({type:index?'canvasRegion':'notebookFlow',attrs:{x:region.x??0,row:region.row??0,width:region.width??940,...(index?{id:`00000000-0000-4000-8000-${String(index).padStart(12,'0')}`}:{})},content:region.paragraphs.map(paragraph=>({type:'paragraph',content:paragraph.runs.flatMap(run=>run.excluded?[]:run.br?[{type:'hardBreak'}]:run.point?[{type:'correctionPoint',attrs:{reviewId:'fixture',correctionId:'point'}}]:run.text?[{type:'text',text:run.text,marks:run.marks}]:[])}))}));
   const doc=schema.nodeFromJSON({type:'doc',content});
   let regionPos=0;
   definitions.forEach((definition,index)=>{
@@ -64,6 +65,7 @@ function fixture(definitions:Definition[],zoom=1){
       carets.set(position,caret(0,0));
       paragraph.runs.forEach(run=>{
         if(run.br){position++;line++;column=0;carets.set(position,caret(0,line));return;}
+        if(run.point){position++;carets.set(position,caret(column*10,line));return;}
         const inline=new ElementLayout('inline',owner,block);inline.excluded=!!run.excluded;inline.hidden=!!run.hidden;
         const text=run.text??'',rects:Box[]=[];let units=0;
         for(const character of text){
@@ -82,11 +84,12 @@ function fixture(definitions:Definition[],zoom=1){
     });
     regionPos+=doc.child(index).nodeSize;
   });
-  const editor={isDestroyed:false,state:{doc},view:{dom:owner.root,nodeDOM:(pos:number)=>nodeDOM.get(pos)??null,coordsAtPos:(pos:number)=>{const rect=carets.get(pos);assert.ok(rect,`missing caret ${pos}`);return rect;},posAtDOM:(node:TextLayout,offset:number)=>{assert.ok(node.position>=0);return node.position+offset;}}} as unknown as Editor;
+  const view={dom:owner.root,composing:false,nodeDOM:(pos:number)=>nodeDOM.get(pos)??null,coordsAtPos:(pos:number)=>{const rect=carets.get(pos);assert.ok(rect,`missing caret ${pos}`);return rect;},posAtDOM:(node:TextLayout,offset:number)=>{assert.ok(node.position>=0);return node.position+offset;}};
+  const editor={isDestroyed:false,state:{doc},view} as unknown as Editor;
   const regions=measureNotebookRegions(editor);
   const point=(x:number,y:number)=>({x:origin.x+x*zoom,y:origin.y+y*zoom});
   const rectangle=(left:number,top:number,right:number,bottom:number)=>({left:origin.x+left*zoom,top:origin.y+top*zoom,right:origin.x+right*zoom,bottom:origin.y+bottom*zoom});
-  return {editor,doc,regions,point,rectangle};
+  return {editor,doc,regions,point,rectangle,setComposing:(value:boolean)=>{view.composing=value;}};
 }
 
 test('measured contours hug real lines and merge styled runs instead of taking wrapping width',()=>{
@@ -231,4 +234,57 @@ test('many blank primary paragraphs cannot steal the nearest target from actual 
   assert.equal(nearest?.row,f.regions[0].rows[0]);
   assert.equal(nearest?.position,f.regions[0].rows[0].to);
   assert.equal(JSON.stringify(f.doc.toJSON()),before,'measurement never deletes learner blank paragraphs');
+});
+
+test('word selection crosses real English formatting nodes without changing content',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'he',marks:[{type:'bold'}]},{text:'llo',marks:[{type:'italic'}]},{text:' world'}]}]}]);
+  assert.equal(f.doc.firstChild!.firstChild!.childCount,3);
+  const before=JSON.stringify(f.doc.toJSON()),region=f.regions[0],row=region.rows[0];
+  assert.deepEqual(wordRangeAtNotebookPoint(f.editor,region,row,f.point(37,15).x),{from:2,to:7});
+  assert.deepEqual(wordRangeAtNotebookPoint(f.editor,region,row,f.point(85,15).x),{from:8,to:13});
+  assert.equal(JSON.stringify(f.doc.toJSON()),before);
+});
+
+test('right-half clicks on the last Japanese glyph select its actual word across styled spans',()=>{
+  for(const zoom of [.5,1,1.75,2]){
+    const f=fixture([{paragraphs:[{runs:[{text:'日本',marks:[{type:'bold'}]},{text:'語学',marks:[{type:'italic'}]},{text:'習'}]}]}],zoom),region=f.regions[0],row=region.rows[0];
+    assert.equal(positionAtNotebookPoint(f.editor,region,row,f.point(28,15).x),5,'rounded caret alone lands at the next word');
+    assert.deepEqual(wordRangeAtNotebookPoint(f.editor,region,row,f.point(28,15).x),{from:2,to:5});
+    assert.deepEqual(wordRangeAtNotebookPoint(f.editor,region,row,f.point(32,15).x),{from:5,to:7});
+  }
+});
+
+test('punctuation and multi-codepoint emoji fall back to whole graphemes',()=>{
+  const english=fixture([{paragraphs:[{runs:[{text:'hello, world!'}]}]}]),region=english.regions[0],row=region.rows[0];
+  assert.deepEqual(wordRangeAtNotebookPoint(english.editor,region,row,english.point(58,15).x),{from:7,to:8});
+  assert.deepEqual(wordRangeAtNotebookPoint(english.editor,region,row,english.point(125,15).x),{from:14,to:15});
+  const emoji=fixture([{paragraphs:[{runs:[{text:'猫👨‍👩‍👧‍👦。'}]}]}]),emojiRegion=emoji.regions[0],emojiRow=emojiRegion.rows[0];
+  assert.deepEqual(wordRangeAtNotebookPoint(emoji.editor,emojiRegion,emojiRow,emoji.point(25,15).x),{from:3,to:14});
+  assert.deepEqual(wordRangeAtNotebookPoint(emoji.editor,emojiRegion,emojiRow,emoji.point(85,15).x),{from:14,to:15});
+});
+
+test('soft wrapping does not split a word while explicit hardBreak and literal newline do',()=>{
+  const wrapped=fixture([{paragraphs:[{runs:[{text:'helloworld',wrap:5}]}]}]),wr=wrapped.regions[0];
+  assert.deepEqual(wordRangeAtNotebookPoint(wrapped.editor,wr,wr.rows[0],wrapped.point(35,15).x),{from:2,to:12});
+  assert.deepEqual(wordRangeAtNotebookPoint(wrapped.editor,wr,wr.rows[1],wrapped.point(15,45).x),{from:2,to:12});
+  const broken=fixture([{paragraphs:[{runs:[{text:'hello'},{br:true},{text:'world'}]}]}]),br=broken.regions[0];
+  assert.deepEqual(wordRangeAtNotebookPoint(broken.editor,br,br.rows[0],broken.point(35,15).x),{from:2,to:7});
+  assert.deepEqual(wordRangeAtNotebookPoint(broken.editor,br,br.rows[1],broken.point(15,45).x),{from:8,to:13});
+  const literal=fixture([{paragraphs:[{runs:[{text:'hello\nworld'}]}]}]),lr=literal.regions[0];
+  assert.deepEqual(wordRangeAtNotebookPoint(literal.editor,lr,lr.rows[1],literal.point(15,45).x),{from:8,to:13});
+});
+
+test('invisible correction points preserve continuous words and exact PM offset gaps',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'he'},{point:true},{text:'llo'}]}]}]),region=f.regions[0];
+  assert.deepEqual(wordRangeAtNotebookPoint(f.editor,region,region.rows[0],f.point(35,15).x),{from:2,to:8});
+});
+
+test('word selection honors the hit floating region rather than overlapping underlying text',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'underneath'}]}]},{x:20,paragraphs:[{runs:[{text:'float word'}]}]}]);
+  const click=f.point(35,15),hit=hitNotebookRegion(f.regions,click.x,click.y)!;
+  assert.equal(hit.region,f.regions[1]);
+  const start=f.regions[1].pos+2;
+  assert.deepEqual(wordRangeAtNotebookPoint(f.editor,hit.region,hit.row,click.x),{from:start,to:start+5});
+  f.setComposing(true);
+  assert.equal(wordRangeAtNotebookPoint(f.editor,hit.region,hit.row,click.x),null);
 });
