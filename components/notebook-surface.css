@@ -272,58 +272,6 @@
 }
 .notebook-tools button:disabled .notebook-tool-key { opacity:.55; }
 
-.notebook-floating-frame {
-  position:absolute;
-  z-index:32;
-  border:0;
-  border-radius:1px 3px 2px 4px;
-  outline:none;
-  background:none;
-  pointer-events:none;
-}
-.notebook-writing-grip,.notebook-writing-resize {
-  position:absolute;
-  display:grid;
-  place-items:center;
-  padding:0;
-  border:0;
-  border-radius:3px 5px 2px 4px;
-  background:none;
-  color:#71756b;
-  opacity:0;
-  pointer-events:none;
-  touch-action:none;
-}
-.notebook-writing-grip { top:0; left:-26px; width:24px; height:24px; cursor:grab; }
-.notebook-writing-grip:active,.notebook-floating-frame.is-moving>.notebook-writing-grip { cursor:grabbing; }
-.notebook-writing-grip:focus-visible { background:#fffef9e8; }
-.notebook-writing-resize { right:-10px; bottom:-10px; width:20px; height:20px; cursor:nwse-resize; }
-.notebook-writing-resize::after {
-  content:"";
-  position:absolute;
-  right:7px;
-  bottom:7px;
-  width:7px;
-  height:7px;
-  border-right:1px solid #7e8988;
-  border-bottom:1px solid #7e8988;
-}
-.notebook-floating-frame.is-hovered>.notebook-writing-grip,
-.notebook-floating-frame.is-hovered>.notebook-writing-resize,
-.notebook-floating-frame.is-selected>.notebook-writing-grip,
-.notebook-floating-frame.is-selected>.notebook-writing-resize,
-.notebook-floating-frame.is-moving>.notebook-writing-grip,
-.notebook-floating-frame.is-moving>.notebook-writing-resize,
-.notebook-floating-frame:focus-within>.notebook-writing-grip,
-.notebook-floating-frame:focus-within>.notebook-writing-resize,
-.notebook-writing-grip:focus-visible,.notebook-writing-resize:focus-visible { opacity:1; pointer-events:auto; }
-.notebook-writing-grip:focus-visible,.notebook-writing-resize:focus-visible { outline:2px solid #8d6557; outline-offset:1px; }
-.notebook-workspace[data-tool="text"] .notebook-floating-frame>button {
-  visibility:hidden;
-  opacity:0;
-  pointer-events:none;
-}
-
 @media(max-width:1099px) {
   .notebook-tools button[aria-keyshortcuts~="Space"] .notebook-tool-key,
   .notebook-tool-key.is-space { display:none; }
@@ -331,13 +279,34 @@
 @media(max-width:719px),(hover:none) {
   .notebook-tool-key { display:none; }
 }
-@media(max-width:719px) {
-  .notebook-writing-grip { top:-5px; left:-38px; width:36px; height:36px; }
-  .notebook-floating-frame[data-at-edge="true"]>.notebook-writing-grip { left:0; top:-36px; }
-  .notebook-writing-resize { right:-18px; bottom:-18px; width:36px; height:36px; }
-  .notebook-writing-resize::after { right:15px; bottom:15px; }
-}
-
 /* The primary writing surface covers the full ruled body, including placed text. */
 .notebook-flow { min-height:max(calc(100dvh - 210px),var(--notebook-content-height,0px)); }
 @media(max-width:720px) { .notebook-flow { min-height:max(calc(100dvh - 190px),var(--notebook-content-height,0px)); } }
+
+/* Object selection paints only the enclosed writing, never a region's empty hull. */
+.notebook-viewport[data-tool="cursor"] { touch-action:none; }
+.notebook-marquee {
+  position:absolute;
+  z-index:40;
+  border:1px solid #7f8d938c;
+  background:#c7d3d91c;
+  pointer-events:none;
+}
+.notebook-workspace .editor-surface .tiptap .notebook-selected-text {
+  background-color:#d8e2e799!important;
+  border-radius:1px;
+  -webkit-box-decoration-break:clone;
+  box-decoration-break:clone;
+}
+.notebook-selection-status {
+  position:absolute;
+  width:1px;
+  height:1px;
+  padding:0;
+  margin:-1px;
+  overflow:hidden;
+  clip:rect(0,0,0,0);
+  clip-path:inset(50%);
+  white-space:nowrap;
+  border:0;
+}

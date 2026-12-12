@@ -30,8 +30,9 @@ export const CanvasDocument = Node.create({name:'doc',topNode:true,content:'canv
 export const NotebookDocument = Node.create({name:'doc',topNode:true,content:'notebookFlow canvasRegion*'});
 export const NotebookFlow = Node.create({
  name:'notebookFlow',content:'block+',defining:true,isolating:true,selectable:false,
+ addAttributes(){return {x:{default:0,rendered:false},row:{default:0,rendered:false},width:{default:940,rendered:false}};},
  parseHTML(){return [];},
- renderHTML({HTMLAttributes}){return ['div',mergeAttributes(HTMLAttributes,{class:'notebook-flow','data-notebook-flow':'true'}),0];},
+ renderHTML({node,HTMLAttributes}){const {x,row,width}=node.attrs;return ['div',mergeAttributes(HTMLAttributes,{class:'notebook-flow','data-notebook-flow':'true','data-x':x,'data-row':row,'data-width':width,style:`position:relative;left:calc(${x} * var(--notebook-region-unit,1px));top:${row*30}px;width:calc(${width} * var(--notebook-region-unit,1px))`}),0];},
 });
 export const CanvasRegion = Node.create({
  name:'canvasRegion',content:'block+',defining:true,isolating:true,

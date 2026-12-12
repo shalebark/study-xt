@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { getSchema, type Editor } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import { NotebookDocument, NotebookFlow, CanvasRegion } from '../components/canvas-region.ts';
+import { hitNotebookRegion, marqueeNotebookRegions, measureNotebookRegions, nearestNotebookLine, positionAtNotebookPoint } from '../lib/notebook-regions.ts';
+
+// Browser layout is deterministic here; PM nodes/positions use the real schema.
+type Box={left:number;top:number;right:number;bottom:number;width:number;height:number};
+const box=(left:number,top:number,width:number,height:number):Box=>({left,top,width,height,right:left+width,bottom:top+height});
+interface Run {text?:string;br?:boolean;wrap?:number;glyphHeight?:number;glyphTop?:number;excluded?:boolean;hidden?:boolean}
+interface Paragraph {top?:number;runs:Run[]}
+interface Definition {x?:number;row?:number;width?:number;paragraphs:Paragraph[]}
+class ElementLayout {
+  kind:string;ownerDocument:DocumentLayout;parentElement:ElementLayout|null;children:ElementLayout[]=[];texts:TextLayout[]=[];
+  bounds:Box=box(0,0,940,30);excluded=false;hidden=false;
+  constructor(kind:string,document:DocumentLayout,parent:ElementLayout|null=null){this.kind=kind;this.ownerDocument=document;this.parentElement=parent;parent?.children.push(this);}
+  closest(selector:string):ElementLayout|null{
+    if(selector==='[data-canvas-zoom]')return this.ownerDocument.world;
+    if(selector.includes('[contenteditable="false"]'))for(let element:ElementLayout|null=this;element;element=element.parentElement)if(element.excluded)return element;
+    return null;
+  }
+  getAttribute(name:string){return name==='data-canvas-zoom'?String(this.ownerDocument.zoom):null;}
+  getBoundingClientRect(){return this.bounds;}
+}
+interface TextLayout {textContent:string;parentElement:ElementLayout;rects:Box[];position:number}
+class RangeLayout {
+  node:TextLayout|null=null;from=0;to=0;
+  selectNodeContents(node:TextLayout){this.node=node;this.from=0;this.to=node.textContent.length;}
+  setStart(node:TextLayout,at:number){this.node=node;this.from=at;}
+  setEnd(node:TextLayout,at:number){this.node=node;this.to=at;}
+  getClientRects(){
+    const result:Box[]=[];
+    for(const rect of this.node?.rects.slice(this.from,this.to)??[]){
+      const previous=result.at(-1);
+      if(previous&&previous.top===rect.top&&previous.bottom===rect.bottom&&rect.left<=previous.right)result[result.length-1]=box(previous.left,previous.top,Math.max(previous.right,rect.right)-previous.left,previous.height);
+      else result.push({...rect});
+    }
+    return result;
+  }
+}
+class DocumentLayout {
+  zoom:number;world:ElementLayout;root:ElementLayout;
+  defaultView={getComputedStyle:(element:ElementLayout)=>({lineHeight:'30px',fontSize:'16px',visibility:element.hidden?'hidden':'visible'})};
+  constructor(zoom:number){this.zoom=zoom;this.world=new ElementLayout('world',this);this.root=new ElementLayout('root',this,this.world);}
+  createRange(){return new RangeLayout();}
+  createTreeWalker(element:ElementLayout){const nodes:TextLayout[]=[];const walk=(el:ElementLayout)=>{nodes.push(...el.texts);el.children.forEach(walk);};walk(element);let index=0;return {nextNode:()=>nodes[index++]??null};}
+}
+const schema=getSchema([StarterKit.configure({document:false,trailingNode:false}),NotebookDocument,NotebookFlow,CanvasRegion]);
+function fixture(definitions:Definition[],zoom=1){
+  const origin={x:100,y:200},owner=new DocumentLayout(zoom),nodeDOM=new Map<number,ElementLayout>(),carets=new Map<number,Box>();
+  const content=definitions.map((region,index)=>({type:index?'canvasRegion':'notebookFlow',attrs:{x:region.x??0,row:region.row??0,width:region.width??940,...(index?{id:`00000000-0000-4000-8000-${String(index).padStart(12,'0')}`}:{})},content:region.paragraphs.map(paragraph=>({type:'paragraph',content:paragraph.runs.flatMap(run=>run.excluded?[]:run.br?[{type:'hardBreak'}]:run.text?[{type:'text',text:run.text}]:[])}))}));
+  const doc=schema.nodeFromJSON({type:'doc',content});
+  let regionPos=0;
+  definitions.forEach((definition,index)=>{
+    const region=new ElementLayout('region',owner,owner.root),regionX=definition.x??0,regionY=(definition.row??0)*30;
+    region.bounds=box(origin.x+regionX*zoom,origin.y+regionY*zoom,(definition.width??940)*zoom,500*zoom);nodeDOM.set(regionPos,region);
+    let blockPos=regionPos+1;
+    definition.paragraphs.forEach((paragraph,paragraphIndex)=>{
+      const block=new ElementLayout('block',owner,region),blockY=regionY+(paragraph.top??paragraphIndex*30);
+      block.bounds=box(origin.x+regionX*zoom,origin.y+blockY*zoom,region.bounds.width,300*zoom);nodeDOM.set(blockPos,block);
+      let position=blockPos+1,line=0,column=0;
+      const caret=(x:number,row:number)=>box(origin.x+(regionX+x)*zoom,origin.y+(blockY+row*30+6)*zoom,0,18*zoom);
+      carets.set(position,caret(0,0));
+      paragraph.runs.forEach(run=>{
+        if(run.br){position++;line++;column=0;carets.set(position,caret(0,line));return;}
+        const inline=new ElementLayout('inline',owner,block);inline.excluded=!!run.excluded;inline.hidden=!!run.hidden;
+        const text=run.text??'',rects:Box[]=[];let units=0;
+        for(const character of text){
+          if(run.wrap&&column>=run.wrap){column=0;line++;}
+          const rect=box(origin.x+(regionX+column*10)*zoom,origin.y+(blockY+line*30+(run.glyphTop??6))*zoom,character==='\n'?0:10*zoom,(run.glyphHeight??18)*zoom);
+          if(!run.excluded)carets.set(position+units,caret(column*10,line));
+          for(let unit=0;unit<character.length;unit++)rects.push(rect);
+          units+=character.length;
+          if(character==='\n'){line++;column=0;}else column++;
+          if(!run.excluded)carets.set(position+units,caret(column*10,line));
+        }
+        inline.texts.push({textContent:text,parentElement:inline,rects,position:run.excluded?-1:position});
+        if(!run.excluded)position+=text.length;
+      });
+      blockPos+=doc.child(index).child(paragraphIndex).nodeSize;
+    });
+    regionPos+=doc.child(index).nodeSize;
+  });
+  const editor={isDestroyed:false,state:{doc},view:{dom:owner.root,nodeDOM:(pos:number)=>nodeDOM.get(pos)??null,coordsAtPos:(pos:number)=>{const rect=carets.get(pos);assert.ok(rect,`missing caret ${pos}`);return rect;},posAtDOM:(node:TextLayout,offset:number)=>{assert.ok(node.position>=0);return node.position+offset;}}} as unknown as Editor;
+  const regions=measureNotebookRegions(editor);
+  const point=(x:number,y:number)=>({x:origin.x+x*zoom,y:origin.y+y*zoom});
+  const rectangle=(left:number,top:number,right:number,bottom:number)=>({left:origin.x+left*zoom,top:origin.y+top*zoom,right:origin.x+right*zoom,bottom:origin.y+bottom*zoom});
+  return {editor,doc,regions,point,rectangle};
+}
+
+test('measured contours hug real lines and merge styled runs instead of taking wrapping width',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'ab'},{text:'CD',glyphTop:1,glyphHeight:28}]}]}]);
+  const [flow]=f.regions,[row]=flow.rows;
+  assert.equal(flow.id,'flow');assert.equal(flow.pos,0);assert.equal(flow.nodeSize,f.doc.firstChild!.nodeSize);
+  assert.deepEqual({...row},{left:100,top:200,right:140,bottom:230,from:2,to:6});
+  assert.equal(flow.bounds.right-flow.bounds.left,40);
+  assert.equal(hitNotebookRegion(f.regions,145,215),null);
+  assert.equal(hitNotebookRegion(f.regions,120,229)?.region,flow);
+});
+
+test('transparent float tails cannot steal older text and overlapping ink uses stable topmost order',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'abcdefghijkl'}]}]},{x:80,paragraphs:[{runs:[{text:'xy'}]}]},{x:85,paragraphs:[{runs:[{text:'z'}]}]}]);
+  const older=f.point(110,15),overlap=f.point(90,15);
+  assert.equal(hitNotebookRegion(f.regions,older.x,older.y)?.region.id,'flow');
+  assert.equal(hitNotebookRegion(f.regions,overlap.x,overlap.y)?.region,f.regions[2]);
+});
+
+test('soft-wrap and hardBreak positions remain line-local and explicit blank rows occupy only 8px',()=>{
+  const wrapped=fixture([{paragraphs:[{runs:[{text:'abcdEFGH',wrap:4}]}]}]);
+  assert.deepEqual(wrapped.regions[0].rows.map(row=>[row.from,row.to,row.top,row.right]),[[2,6,200,140],[6,10,230,140]]);
+  const broken=fixture([{paragraphs:[{runs:[{text:'ab'},{br:true},{br:true},{text:'cd'}]}]}]);
+  assert.deepEqual(broken.regions[0].rows.map(row=>[row.from,row.to,!!row.empty,row.right-row.left]),[[2,4,false,20],[5,5,true,8],[6,8,false,20]]);
+  const empty=fixture([{paragraphs:[{runs:[]}]}]);
+  assert.equal(empty.regions[0].emptyPosition,2);
+  assert.equal(empty.regions[0].bounds.right-empty.regions[0].bounds.left,8);
+});
+
+test('nearest line uses actual contours and returns the local line-end caret',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'main'}]}]},{x:200,row:3,paragraphs:[{runs:[{text:'float'}]}]}]);
+  const click=f.point(180,105),found=nearestNotebookLine(f.regions,click.x,click.y);
+  assert.equal(found?.region,f.regions[1]);
+  assert.equal(found?.position,f.regions[1].rows[0].to);
+  const nearMain=f.point(50,15);
+  assert.equal(nearestNotebookLine(f.regions,nearMain.x,nearMain.y)?.region.id,'flow');
+});
+
+test('nearest-region selection then vertical row selection prevents a longer lower line stealing the click',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'abcdefghijklmn'}]},{runs:[{text:'abcdefghijk'}]},{runs:[{text:'abcdefghijklmnopq'}]}]}]);
+  const point=f.point(200,15),found=nearestNotebookLine(f.regions,point.x,point.y);
+  assert.equal(found?.row,f.regions[0].rows[0]);
+  assert.equal(found?.position,f.regions[0].rows[0].to);
+  const lower=f.point(200,95);
+  assert.equal(nearestNotebookLine(f.regions,lower.x,lower.y)?.row,f.regions[0].rows[2]);
+});
+
+test('point mapping uses real grapheme boundaries across Japanese, emoji and zoom',()=>{
+  for(const zoom of [.5,1,1.75,2]){
+    const f=fixture([{paragraphs:[{runs:[{text:'日本😀X',wrap:2}]}]}],zoom),region=f.regions[0],row=region.rows[1];
+    assert.deepEqual([row.from,row.to],[4,7]);
+    assert.equal(positionAtNotebookPoint(f.editor,region,row,f.point(4,45).x),4);
+    assert.equal(positionAtNotebookPoint(f.editor,region,row,f.point(6,45).x),6);
+    assert.equal(positionAtNotebookPoint(f.editor,region,row,f.point(16,45).x),7);
+    assert.equal(row.bottom-row.top,30*zoom);
+    assert.equal(f.regions[0].rows[0].right-f.regions[0].rows[0].left,20*zoom);
+  }
+});
+
+test('marquee returns partial characters without promoting the whole primary flow',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'abcd'}]}]}]);
+  const partial=marqueeNotebookRegions(f.editor,f.regions,f.rectangle(10,0,30,30));
+  assert.deepEqual(partial,{ranges:[{from:3,to:5,regionId:'flow'}],regionIds:[]});
+  const whole=marqueeNotebookRegions(f.editor,f.regions,f.rectangle(0,0,40,30));
+  assert.deepEqual(whole,{ranges:[{from:2,to:6,regionId:'flow'}],regionIds:['flow']});
+});
+
+test('marquee keeps visually selected disjoint text separate and identifies only enclosed regions',()=>{
+  const f=fixture([{paragraphs:[{runs:[{text:'abcd'}]},{top:120,runs:[{text:'outside'}]}]},{x:100,row:2,paragraphs:[{runs:[{text:'xy'}]}]}]);
+  const before=JSON.stringify(f.doc.toJSON()),selection=marqueeNotebookRegions(f.editor,f.regions,f.rectangle(0,0,150,90));
+  assert.deepEqual(selection.regionIds,[f.regions[1].id]);
+  assert.equal(selection.ranges.length,2);
+  assert.deepEqual(selection.ranges[0],{from:2,to:6,regionId:'flow'});
+  assert.equal(selection.ranges[1].regionId,f.regions[1].id);
+  assert.ok(selection.ranges[0].to<selection.ranges[1].from);
+  assert.equal(JSON.stringify(f.doc.toJSON()),before);
+});
+
+test('teacher widgets are excluded from geometry and empty primary writing remains selectable',()=>{
+  const f=fixture([{paragraphs:[{runs:[]}]},{x:80,row:1,paragraphs:[{runs:[{text:'xy'},{text:'teacher control',excluded:true}]}]}]);
+  assert.equal(f.regions[1].rows[0].right-f.regions[1].rows[0].left,20);
+  const primary=f.point(4,15),outside=f.point(12,15);
+  assert.equal(hitNotebookRegion(f.regions,primary.x,primary.y)?.region.id,'flow');
+  assert.equal(hitNotebookRegion(f.regions,outside.x,outside.y),null);
+});

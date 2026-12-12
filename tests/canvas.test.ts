@@ -139,7 +139,7 @@ test('mixed notebooks round-trip ordinary main flow and stable floating creation
   assert.equal(documentText(flat),documentText(view));
   assert.equal(documentHtml(flat),documentHtml(view));
   const reconstructed=ensureNotebookDocument(JSON.parse(JSON.stringify(flat)));
-  assert.deepEqual(reconstructed,view);
+  assert.deepEqual(reconstructed,ensureNotebookDocument(view));
   assert.deepEqual(canvasMetadata(reconstructed),{version:2,rectangles:[{id:id3,x:20,row:4,width:50,heightRows:2}]});
   assert.equal(JSON.stringify(view),before);
   assert.equal(ensureNotebookDocument(reconstructed),reconstructed);
@@ -186,4 +186,62 @@ test('version 2 validates exact main-flow coverage and strict view topology',()=
   const mappedView=structuredClone(view);mappedView.attrs!.canvas=flat.attrs!.canvas;assert.throws(()=>validateDocument(mappedView),/storage mapping/);
   const malformedFlow=structuredClone(view);malformedFlow.content![0].attrs={x:100};assert.throws(()=>validateDocument(malformedFlow));
   const nested=structuredClone(view);nested.content![0].content!.push({type:'notebookFlow',content:[{type:'paragraph'}]});assert.throws(()=>validateDocument(nested));
+});
+
+test('primary geometry round-trips flat storage with or without floating writing',()=>{
+  for(const floating of [false,true]) {
+    const legacy=textDocument('Main one\n\nMain two');
+    legacy.attrs={annotations:{version:1,initializedReviewIds:[]},unrelated:'retained'};
+    const before=JSON.stringify(legacy),view=ensureNotebookDocument(legacy);
+    assert.deepEqual(view.content![0].attrs,{x:0,row:0,width:940});
+    view.content![0].attrs={x:120,row:8,width:600};
+    if(floating)view.content!.push(region(id1,'Floating',20,3,400));
+    const flat=flattenNotebookDocument(view);
+    assert.deepEqual(canvasMetadata(flat),{version:2,rectangles:[],flowBlockCount:2,regions:floating?[{id:id1,x:20,row:3,width:400,blockCount:1}]:[],flow:{x:120,row:8,width:600}});
+    assert.ok(flat.content!.every(node=>node.type==='paragraph'));
+    assert.equal(documentText(flat),documentText(view));
+    assert.equal(documentHtml(flat),documentHtml(view));
+    assert.deepEqual(ensureNotebookDocument(flat),view);
+    assert.deepEqual(canvasMetadata(ensureNotebookDocument(flat)),{version:2,rectangles:[]});
+    assert.equal(JSON.stringify(legacy),before);
+    assert.doesNotThrow(()=>validateDocument(flat));
+    assert.doesNotThrow(()=>validateDocument(view));
+    assert.deepEqual(canvasExtent(view,{flow:90}),{width:940,height:330});
+  }
+});
+
+test('legacy primary views normalize defaults without changing canonical text or annotations',()=>{
+  const view:DocNode={type:'doc',attrs:{canvas:{version:2,rectangles:[]},annotations:{version:1,initializedReviewIds:['r:reviewed']}},content:[{type:'notebookFlow',content:[{type:'paragraph',content:[{type:'text',text:'cat',marks:[{type:'correctionAnchor',attrs:{reviewId:'r',correctionId:'c'}}]}]}]}]};
+  const before=JSON.stringify(view),normalized=ensureNotebookDocument(view);
+  assert.notEqual(normalized,view);
+  assert.deepEqual(normalized.content![0].attrs,{x:0,row:0,width:940});
+  assert.equal(ensureNotebookDocument(normalized),normalized);
+  assert.equal(JSON.stringify(view),before);
+  const flat=flattenNotebookDocument(normalized);
+  assert.deepEqual(canvasMetadata(flat),{version:1,rectangles:[]});
+  assert.deepEqual(flat.content,view.content![0].content);
+  assert.deepEqual(flat.attrs!.annotations,view.attrs!.annotations);
+  const reset=structuredClone(normalized);reset.content![0].attrs={x:20,row:2,width:500};
+  const moved=flattenNotebookDocument(reset);
+  assert.equal(documentText(moved),'cat');
+  assert.deepEqual(moved.content,flat.content);
+  assert.deepEqual(moved.attrs!.annotations,flat.attrs!.annotations);
+  reset.content![0].attrs={x:0,row:0,width:940};
+  assert.deepEqual(flattenNotebookDocument(reset),flat);
+});
+
+test('primary geometry validation rejects unsafe view and canonical metadata equally',()=>{
+  const view=ensureNotebookDocument(textDocument('Text'));
+  for(const attrs of [{x:Infinity,row:0,width:940},{x:-1,row:0,width:940},{x:930,row:0,width:24},{x:0,row:0,width:23},{x:0,row:0,width:941},{x:0,row:.5,width:940},{x:0,row:-1,width:940},{x:0,row:100001,width:940},{x:0,row:0,width:940,id:id1},{x:100},{x:0,row:0,width:'940'}]) {
+    const invalid=structuredClone(view);invalid.content![0].attrs=attrs;
+    assert.throws(()=>validateDocument(invalid));
+    const flat=textDocument('Text');flat.attrs={canvas:{version:2,rectangles:[],flowBlockCount:1,regions:[],flow:attrs}};
+    assert.throws(()=>validateDocument(flat));
+  }
+  const mappedView=structuredClone(view);(mappedView.attrs!.canvas as Record<string,unknown>).flow={x:0,row:0,width:940};assert.throws(()=>validateDocument(mappedView),/storage mapping/);
+  for(const attrs of [false,0,'',[]]) {
+    const invalid=structuredClone(view);invalid.content![0].attrs=attrs as never;assert.throws(()=>validateDocument(invalid));
+  }
+  const old=textDocument('Text');old.attrs={canvas:{version:1,rectangles:[],flow:{x:0,row:0,width:940}}};assert.throws(()=>validateDocument(old),/metadata/);
+  const missingMapping=textDocument('Text');missingMapping.attrs={canvas:{version:2,rectangles:[],flow:{x:20,row:1,width:500}}};assert.throws(()=>validateDocument(missingMapping),/block count/);
 });

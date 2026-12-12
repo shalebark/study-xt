@@ -62,13 +62,13 @@ function bindingQuotes(doc: PMNode): Map<string, string> {
 }
 
 /** setNodeMarkup replaces a wrapper's edges, not the writing inside it. */
-function preservesWritingWithCanvasGeometry(step: Step, before: PMNode, after: PMNode): boolean {
-  if (!(step instanceof ReplaceAroundStep) || step.toJSON().structure !== true || step.gapFrom !== step.from + 1 || step.gapTo !== step.to - 1 || step.insert !== 1 || before.nodeAt(step.from)?.type.name !== 'canvasRegion') return false;
+function preservesWritingWithRegionGeometry(step: Step, before: PMNode, after: PMNode): boolean {
+  if (!(step instanceof ReplaceAroundStep) || step.toJSON().structure !== true || step.gapFrom !== step.from + 1 || step.gapTo !== step.to - 1 || step.insert !== 1 || !['canvasRegion','notebookFlow'].includes(before.nodeAt(step.from)?.type.name??'')) return false;
   let changedGeometry = false;
   const same = (a: PMNode, b: PMNode): boolean => {
     if (a === b) return true;
     if (a.type !== b.type || a.text !== b.text) return false;
-    if (a.type.name === 'canvasRegion') {
+    if (a.type.name === 'canvasRegion'||a.type.name==='notebookFlow') {
       const { x, row, width } = b.attrs;
       if (typeof x !== 'number' || !Number.isFinite(x) || typeof width !== 'number' || !Number.isFinite(width) || width < MIN_REGION_WIDTH || width > CANVAS_WIDTH || x < 0 || x + width > CANVAS_WIDTH + 0.000001 || !Number.isInteger(row) || row < 0 || row > MAX_CANVAS_ROWS) return false;
       // hasMarkup also checks every original mark and non-geometry attribute.
@@ -104,7 +104,7 @@ export function annotationEditPlugin() {
       const invalid = new Set<string>();
       for (const tr of edits) tr.steps.forEach((step, index) => {
         const after = index + 1 < tr.docs.length ? tr.docs[index + 1] : tr.doc;
-        if (preservesWritingWithCanvasGeometry(step, tr.docs[index], after)) return;
+        if (preservesWritingWithRegionGeometry(step, tr.docs[index], after)) return;
         const bindings = editorBindings(tr.docs[index]);
         step.getMap().forEach((oldStart, oldEnd) => {
           for (const binding of bindings) {

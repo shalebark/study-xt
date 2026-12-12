@@ -7,10 +7,12 @@ export const MAX_CANVAS_ROWS = 100000;
 export const MAX_CANVAS_REGIONS = 500;
 export const MAX_CANVAS_RECTANGLES = 1000;
 
-export interface CanvasRegionAttributes { id: string; x: number; row: number; width: number }
+export interface NotebookFlowGeometry { x: number; row: number; width: number }
+export const DEFAULT_FLOW_GEOMETRY: Readonly<NotebookFlowGeometry> = Object.freeze({ x: 0, row: 0, width: CANVAS_WIDTH });
+export interface CanvasRegionAttributes extends NotebookFlowGeometry { id: string }
 export interface CanvasRectangle extends CanvasRegionAttributes { heightRows: number }
 export interface StoredCanvasRegion extends CanvasRegionAttributes { blockCount: number }
-export interface CanvasMetadata { version: 1 | 2; rectangles: CanvasRectangle[]; regions?: StoredCanvasRegion[]; flowBlockCount?: number }
+export interface CanvasMetadata { version: 1 | 2; rectangles: CanvasRectangle[]; regions?: StoredCanvasRegion[]; flowBlockCount?: number; flow?: NotebookFlowGeometry }
 export interface CanvasBounds { x: number; y: number; left: number; top: number; right: number; bottom: number; width: number; height: number }
 export interface CanvasSize { width: number; height: number }
 export interface CanvasViewport extends CanvasSize { x: number; y: number }
@@ -45,6 +47,9 @@ export function canvasMetadata(doc: DocNode): CanvasMetadata | null {
 
 export function canvasExtent(doc: DocNode, measuredHeights: Record<string, number> = {}): CanvasSize {
   let height = ROW_HEIGHT;
+  const flow=(doc.content??[]).find(node=>node.type==='notebookFlow');
+  const flowGeometry=flow?.attrs??canvasMetadata(doc)?.flow;
+  if(flowGeometry) height=Math.max(height,regionBounds(flowGeometry as unknown as NotebookFlowGeometry,measuredHeights.flow).bottom);
   const viewRegions=(doc.content??[]).filter(node=>node.type==='canvasRegion'&&node.attrs).map(node=>node.attrs as unknown as CanvasRegionAttributes);
   for (const region of viewRegions.length?viewRegions:canvasMetadata(doc)?.regions??[]) {
     height = Math.max(height, regionBounds(region, measuredHeights[region.id]).bottom);
@@ -125,8 +130,10 @@ export function flattenCanvasDocument(viewDoc:DocNode):DocNode {
 export function ensureNotebookDocument(doc:DocNode):DocNode {
   validateCanvasDocument(doc);
   if(doc.content?.[0]?.type==='notebookFlow') {
-    if(canvasMetadata(doc)?.version===2) return doc;
+    const geometry=doc.content[0].attrs;
+    if(canvasMetadata(doc)?.version===2&&geometry&&Object.keys(geometry).length===3) return doc;
     const original=structuredClone(doc);
+    original.content![0].attrs={...DEFAULT_FLOW_GEOMETRY,...original.content![0].attrs};
     return {...original,attrs:{...original.attrs,canvas:{version:2,rectangles:canvasMetadata(original)?.rectangles??[]}}};
   }
   if((doc.content??[]).some(node=>node.type==='canvasRegion')) return ensureNotebookDocument(flattenCanvasDocument(doc));
@@ -141,7 +148,7 @@ export function ensureNotebookDocument(doc:DocNode):DocNode {
       offset+=blockCount;
     }
   }
-  const result:DocNode={...original,attrs:{...original.attrs,canvas:{version:2,rectangles:metadata?.rectangles??[]}},content:[{type:'notebookFlow',content:flow},...floating]};
+  const result:DocNode={...original,attrs:{...original.attrs,canvas:{version:2,rectangles:metadata?.rectangles??[]}},content:[{type:'notebookFlow',attrs:{...DEFAULT_FLOW_GEOMETRY,...metadata?.flow},content:flow},...floating]};
   validateCanvasDocument(result);
   return result;
 }
@@ -151,6 +158,8 @@ export function flattenNotebookDocument(viewDoc:DocNode):DocNode {
   validateCanvasDocument(viewDoc);
   if(viewDoc.content?.[0]?.type!=='notebookFlow') return flattenCanvasDocument(viewDoc);
   const original=structuredClone(viewDoc),flow=original.content![0].content!;
+  const flowGeometry={...DEFAULT_FLOW_GEOMETRY,...original.content![0].attrs} as NotebookFlowGeometry;
+  const movedFlow=flowGeometry.x!==0||flowGeometry.row!==0||flowGeometry.width!==CANVAS_WIDTH;
   const floating=original.content!.slice(1),rectangles=canvasMetadata(original)?.rectangles??[];
   const content=[...flow],regions:StoredCanvasRegion[]=[];
   for(const node of floating) {
@@ -158,7 +167,7 @@ export function flattenNotebookDocument(viewDoc:DocNode):DocNode {
     regions.push({id:attrs.id,x:attrs.x,row:attrs.row,width:attrs.width,blockCount:node.content!.length});
     content.push(...node.content!);
   }
-  const canvas:CanvasMetadata=floating.length?{version:2,rectangles,flowBlockCount:flow.length,regions}:{version:1,rectangles};
+  const canvas:CanvasMetadata=floating.length||movedFlow?{version:2,rectangles,flowBlockCount:flow.length,regions,...(movedFlow?{flow:flowGeometry}:{})}:{version:1,rectangles};
   const result:DocNode={...original,attrs:{...original.attrs,canvas},content};
   validateCanvasDocument(result);
   return result;
@@ -166,17 +175,19 @@ export function flattenNotebookDocument(viewDoc:DocNode):DocNode {
 
 export function validateCanvasDocument(doc: DocNode): void {
   const raw = doc.attrs?.canvas;
-  if (raw !== undefined && raw !== null && (!plainObject(raw) || (raw.version !== 1&&raw.version!==2) || !Array.isArray(raw.rectangles) || (raw.regions!==undefined&&!Array.isArray(raw.regions)) || Object.keys(raw).some(key => !(raw.version===2?['version','rectangles','regions','flowBlockCount']:['version','rectangles','regions']).includes(key)))) throw new Error('Invalid canvas metadata.');
+  if (raw !== undefined && raw !== null && (!plainObject(raw) || (raw.version !== 1&&raw.version!==2) || !Array.isArray(raw.rectangles) || (raw.regions!==undefined&&!Array.isArray(raw.regions)) || Object.keys(raw).some(key => !(raw.version===2?['version','rectangles','regions','flowBlockCount','flow']:['version','rectangles','regions']).includes(key)))) throw new Error('Invalid canvas metadata.');
   const metadata=canvasMetadata(doc);
   const rectangles = canvasMetadata(doc)?.rectangles ?? [];
   const storedRegions=canvasMetadata(doc)?.regions;
   if (rectangles.length > MAX_CANVAS_RECTANGLES) throw new Error('Too many canvas rectangles.');
   if (storedRegions&&storedRegions.length>MAX_CANVAS_REGIONS) throw new Error('Too many stored canvas regions.');
   const ids = new Set<string>();
-  function geometry(value: unknown, rectangle: boolean, stored=false) {
-    if (!plainObject(value) || Object.keys(value).some(key => !(rectangle ? ['id','x','row','width','heightRows'] : stored?['id','x','row','width','blockCount']:['id','x','row','width']).includes(key))) throw new Error('Invalid canvas geometry.');
-    if (!uuid(value.id) || ids.has(value.id.toLowerCase())) throw new Error('Canvas IDs must be unique UUIDs.');
-    ids.add(value.id.toLowerCase());
+  function geometry(value: unknown, rectangle: boolean, stored=false, flow=false) {
+    if (!plainObject(value) || Object.keys(value).some(key => !(flow?['x','row','width']:rectangle ? ['id','x','row','width','heightRows'] : stored?['id','x','row','width','blockCount']:['id','x','row','width']).includes(key))) throw new Error('Invalid canvas geometry.');
+    if(!flow) {
+      if (!uuid(value.id) || ids.has(value.id.toLowerCase())) throw new Error('Canvas IDs must be unique UUIDs.');
+      ids.add(value.id.toLowerCase());
+    }
     if (!finite(value.x) || !finite(value.width) || value.width < (rectangle ? 1 : MIN_REGION_WIDTH) || value.width > CANVAS_WIDTH || value.x < 0 || value.x + value.width > CANVAS_WIDTH + 0.000001) throw new Error('Canvas geometry must stay inside the paper width.');
     if (!finite(value.row) || !Number.isInteger(value.row) || value.row < 0 || value.row > MAX_CANVAS_ROWS) throw new Error('Canvas rows must be nonnegative integers within the supported paper height.');
     if (rectangle && (!finite(value.heightRows) || !Number.isInteger(value.heightRows) || value.heightRows < 1 || value.row + value.heightRows > MAX_CANVAS_ROWS)) throw new Error('Canvas rectangle height must be a positive number of rows.');
@@ -191,11 +202,12 @@ export function validateCanvasDocument(doc: DocNode): void {
     if(flows.length!==1||top[0].type!=='notebookFlow'||top.slice(1).some(node=>node.type!=='canvasRegion')) throw new Error('Notebook views contain one main flow followed by floating regions.');
     if(metadata&&metadata.version!==2) throw new Error('Mixed notebook views require version 2 metadata.');
   } else if (regions.length && regions.length !== top.length) throw new Error('Canvas text must live inside top-level regions.');
-  if ((regions.length||mixedView)&&(storedRegions!==undefined||metadata?.flowBlockCount!==undefined)) throw new Error('View canvas regions cannot also contain a storage mapping.');
+  if ((regions.length||mixedView)&&(storedRegions!==undefined||metadata?.flowBlockCount!==undefined||metadata?.flow!==undefined)) throw new Error('View canvas regions cannot also contain a storage mapping.');
   if(metadata?.version===2&&!mixedView) {
     if(regions.length) throw new Error('Version 2 notebook views require a main flow.');
     if(!finite(metadata.flowBlockCount)||!Number.isInteger(metadata.flowBlockCount)||metadata.flowBlockCount<1||!storedRegions) throw new Error('Stored mixed notebooks require a main-flow block count and floating-region mapping.');
   }
+  if(metadata?.flow!==undefined) geometry(metadata.flow,false,false,true);
   if (storedRegions) {
     for(const stored of storedRegions) geometry(stored,false,true);
     const flowCount=metadata?.version===2?metadata.flowBlockCount??0:0;
@@ -204,7 +216,9 @@ export function validateCanvasDocument(doc: DocNode): void {
   }
   function inspect(node: DocNode, parent?: string) {
     if(node.type==='notebookFlow') {
-      if(parent!=='doc'||!node.content?.length||node.text!==undefined||node.marks?.length||(node.attrs&&Object.keys(node.attrs).length)) throw new Error('The main notebook flow must be a nonempty top-level writing container.');
+      if(parent!=='doc'||!node.content?.length||node.text!==undefined||node.marks?.length) throw new Error('The main notebook flow must be a nonempty top-level writing container.');
+      if(node.attrs!==undefined&&node.attrs!==null&&!plainObject(node.attrs)) throw new Error('Invalid canvas geometry.');
+      if(node.attrs&&Object.keys(node.attrs).length) geometry(node.attrs,false,false,true);
       if(node.content.some(child=>!['paragraph','heading','codeBlock','bulletList','orderedList','blockquote','horizontalRule','image'].includes(child.type))) throw new Error('The main notebook flow contains ordinary writing blocks.');
     }
     if (node.type === 'canvasRegion') {
