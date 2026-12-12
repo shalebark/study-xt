@@ -32,6 +32,7 @@
   background-color:var(--paper,#fcfcf8);
   background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 29px,#c9d2d940 29px,#c9d2d940 30px);
   background-size:100% 30px;
+  background-clip:content-box;
 }
 .notebook-world>.notebook-paper { width:100%; max-width:none; margin:0; }
 
