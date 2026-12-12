@@ -6,6 +6,7 @@ export interface AnnotationRect {
   width: number;
   height: number;
   kind?: 'decoration';
+  regionId?: string;
 }
 
 export interface MeasuredAnnotation {
@@ -15,6 +16,7 @@ export interface MeasuredAnnotation {
   naturalWidth: number;
   lineHeight: number;
   heightAtWidth: (width: number) => number;
+  regionIds?: readonly string[];
 }
 
 export interface AnnotationPlacement {
@@ -24,6 +26,7 @@ export interface AnnotationPlacement {
   placement: 'above' | 'right';
   compact: boolean;
   leader: { x: number; y: number }[];
+  regionIds?: readonly string[];
 }
 
 export function annotationRect(left: number, top: number, width: number, height: number): AnnotationRect {
@@ -82,7 +85,9 @@ export function layoutCorrectionAnnotations(
     const fragments = [...item.fragments].sort((a, b) => a.top - b.top || a.left - b.left);
     const first = firstLine(fragments);
     const anchor = fragments.at(-1)!;
-    const obstacles = [...occupied, ...placed.map(label => label.rect)];
+    const sharesRegion = (regions: readonly string[] | undefined) => !item.regionIds || !regions || item.regionIds.some(id => regions.includes(id));
+    const ownInk = occupied.filter(rect => !item.regionIds || rect.regionId === undefined || item.regionIds.includes(rect.regionId));
+    const obstacles = [...ownInk, ...placed.filter(label => sharesRegion(label.regionIds)).map(label => label.rect)];
     const fits = (rect: AnnotationRect) => inside(rect, bounds) && !obstacles.some(obstacle => intersects(rect, obstacle, 1));
     let chosen: AnnotationPlacement | undefined;
 
@@ -101,7 +106,7 @@ export function layoutCorrectionAnnotations(
 
     if (!chosen) {
       const center = anchor.top + anchor.height / 2;
-      const sameLineInk = occupied.filter(rect => rect.kind !== 'decoration' && Math.abs(rect.top + rect.height / 2 - center) <= Math.max(5, Math.min(rect.height, anchor.height) * 0.55));
+      const sameLineInk = ownInk.filter(rect => rect.kind !== 'decoration' && Math.abs(rect.top + rect.height / 2 - center) <= Math.max(5, Math.min(rect.height, anchor.height) * 0.55));
       const lineEnd = Math.max(anchor.right, ...sameLineInk.map(rect => rect.right));
       const top = anchor.top + Math.max(0, (anchor.height - item.lineHeight) / 2);
       const gaps = freeIntervals(top, item.lineHeight, lineEnd + 8, bounds.right, obstacles);
@@ -153,7 +158,7 @@ export function layoutCorrectionAnnotations(
         if (fits(rect)) { chosen = { id: item.id, rect, anchor, placement: 'right', compact: true, leader: leader(anchor, rect) }; break; }
       }
     }
-    if (chosen) placed.push(chosen);
+    if (chosen) { if(item.regionIds)chosen.regionIds=item.regionIds; placed.push(chosen); }
   }
   return placed;
 }

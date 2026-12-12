@@ -247,6 +247,11 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       setHover(previous => previous?.label === label && previous.left === left && previous.top === top ? previous : { left, top, label });
     };
     const onPointerUp = () => { pointerSelecting.current = false; scheduleSelection(); };
+    const onCaretActivated = () => {
+      dismissedSelection.current = null;
+      pointerSelecting.current = false;
+      scheduleSelection();
+    };
     const startComposition = () => { setHover(null); composing.current = true; setContext(null); setSelection(null); setColorMenu(null); };
     const endComposition = () => { composing.current = false; scheduleSelection(); };
     const openContext = (event: MouseEvent) => {
@@ -302,6 +307,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     };
     const onEditorLayout = () => { setHover(null); dismissOutside(); };
     dom.addEventListener('pointerdown', onPointerDown);
+    dom.addEventListener('notebook:caret-activated', onCaretActivated);
     dom.addEventListener('pointermove', onHover);
     dom.addEventListener('pointerleave', clearHover);
     dom.addEventListener('keydown', clearHover);
@@ -324,6 +330,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     return () => {
       cancelAnimationFrame(frame.current);
       dom.removeEventListener('pointerdown', onPointerDown);
+      dom.removeEventListener('notebook:caret-activated', onCaretActivated);
       dom.removeEventListener('pointermove', onHover);
       dom.removeEventListener('pointerleave', clearHover);
       dom.removeEventListener('keydown', clearHover);

@@ -67,24 +67,25 @@ function viewportBounds(): AnnotationRect {
   return annotationRect(left + 9, top + 9, Math.max(10, (viewport?.width ?? window.innerWidth) - 18), Math.max(10, (viewport?.height ?? window.innerHeight) - 18));
 }
 
-function occupiedInk(root: HTMLElement, origin: EditorCoordinateFrame): AnnotationRect[] {
+function occupiedInk(root: HTMLElement, origin: EditorCoordinateFrame, regions: Map<HTMLElement,string>): AnnotationRect[] {
   const occupied: AnnotationRect[] = [];
   const range = document.createRange();
-  const visit = (node: Node) => {
+  const visit = (node: Node, owner = 'document') => {
     if (node.nodeType === Node.TEXT_NODE) {
       if (!node.nodeValue?.trim()) return;
       range.selectNodeContents(node);
-      for (const rect of Array.from(range.getClientRects())) if (rect.width > 0 && rect.height > 0) occupied.push(rectFromDOM(rect, origin));
+      for (const rect of Array.from(range.getClientRects())) if (rect.width > 0 && rect.height > 0) occupied.push({ ...rectFromDOM(rect, origin), regionId: owner });
       return;
     }
     if (!(node instanceof HTMLElement)) return;
     if (node.hidden || node.getAttribute('aria-hidden') === 'true') return;
-    if (node.matches('.review-selection-check')) { const rect = node.getBoundingClientRect(); if (rect.width && rect.height) occupied.push({ ...rectFromDOM(rect, origin), kind: 'decoration' }); return; }
+    owner = regions.get(node) ?? owner;
+    if (node.matches('.review-selection-check')) { const rect = node.getBoundingClientRect(); if (rect.width && rect.height) occupied.push({ ...rectFromDOM(rect, origin), kind: 'decoration', regionId: owner }); return; }
     if (node.matches('p,h1,h2,h3,li,pre,blockquote,img,hr')) {
       const rect = node.getBoundingClientRect();
-      if (node.matches('img,hr')) { if (rect.width && rect.height) occupied.push(rectFromDOM(rect, origin)); return; }
+      if (node.matches('img,hr')) { if (rect.width && rect.height) occupied.push({ ...rectFromDOM(rect, origin), regionId: owner }); return; }
     }
-    for (const child of Array.from(node.childNodes)) visit(child);
+    for (const child of Array.from(node.childNodes)) visit(child, owner);
   };
   visit(root);
   return occupied;
@@ -171,6 +172,15 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
       const teacherFamily = getComputedStyle(dom).getPropertyValue('--font-teacher').trim() || '"Klee One","Zen Kurenaido",cursive';
       context.font = `400 ${LABEL_SIZE}px ${teacherFamily}`;
       const measured: MeasuredAnnotation[] = [];
+      const regionElements = new Map<HTMLElement,string>();
+      const regionRanges: {id:string;from:number;to:number}[] = [];
+      editor.state.doc.forEach((node,pos) => {
+        if(!['notebookFlow','canvasRegion'].includes(node.type.name))return;
+        const id=node.type.name==='notebookFlow'?'flow':String(node.attrs.id);
+        const element=editor.view.nodeDOM(pos);
+        if(element instanceof HTMLElement)regionElements.set(element,id);
+        regionRanges.push({id,from:pos+1,to:pos+node.nodeSize-1});
+      });
       const nextAnchors = new Map<string, AnnotationRect>();
       for (const correction of current) {
         const range = rangeFor(editor, correction.from, correction.to);
@@ -185,10 +195,13 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
         const fontSize = Number.parseFloat(getComputedStyle(element).fontSize) || 18;
         const text = correction.replacement || 'delete';
         const naturalWidth = Math.ceil(Math.max(...text.split('\n').map(line => context.measureText(line).width))) + LABEL_PADDING;
-        measured.push({ id: correction.id, fragments, fontSize, naturalWidth, lineHeight: LABEL_LINE, heightAtWidth: width => wrappedLineCount(text, width - LABEL_PADDING, context) * LABEL_LINE });
+        const regionIds=regionRanges.filter(region=>correction.from===correction.to
+          ?correction.from>=region.from&&correction.from<=region.to
+          :correction.from<region.to&&correction.to>region.from).map(region=>region.id);
+        measured.push({ id: correction.id, fragments, fontSize, naturalWidth, lineHeight: LABEL_LINE, heightAtWidth: width => wrappedLineCount(text, width - LABEL_PADDING, context) * LABEL_LINE, regionIds: regionIds.length?regionIds:['document'] });
       }
       anchors.current = nextAnchors;
-      const next = layoutCorrectionAnnotations(measured, occupiedInk(dom, origin), bounds, writing);
+      const next = layoutCorrectionAnnotations(measured, occupiedInk(dom, origin, regionElements), bounds, writing);
       setPlacements(previous => placementSignature(previous) === placementSignature(next) ? previous : next);
     };
     const schedule = () => { if (!disposed && !frame.current) frame.current = requestAnimationFrame(measure); };

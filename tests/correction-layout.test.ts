@@ -118,3 +118,54 @@ test('moving the complete document coordinate frame preserves placements and lea
   assert.deepEqual(after.rect,translated(before.rect));
   assert.deepEqual(after.leader,before.leader.map(point=>({...point,y:point.y+shift})));
 });
+
+const owned=(regionId:string,value:AnnotationRect):AnnotationRect=>({...value,regionId});
+const scoped=(regionId:string,id:string,anchor:AnnotationRect,naturalWidth=55):MeasuredAnnotation=>({...measured(id,anchor,naturalWidth),regionIds:[regionId]});
+
+test('another region above the passage can overlap a correction without relocating it',()=>{
+  const anchor=rect(100,100,45,18),foreign=owned('float',rect(70,78,200,18));
+  const item=scoped('flow','a',anchor);
+  const [baseline]=layoutCorrectionAnnotations([item],[owned('flow',anchor)],bounds,writing);
+  const [label]=layoutCorrectionAnnotations([item],[owned('flow',anchor),foreign],bounds,writing);
+  assert.equal(label.placement,'above');
+  assert.deepEqual(label.rect,baseline.rect);
+  assert.deepEqual(label.leader,baseline.leader);
+  assert.ok(overlaps(label.rect,foreign));
+});
+
+test('the same text geometry in the owning region still sends a correction beside the passage',()=>{
+  const anchor=rect(100,100,45,18),above=owned('flow',rect(70,78,200,18));
+  const [label]=layoutCorrectionAnnotations([scoped('flow','a',anchor)],[owned('flow',anchor),above],bounds,writing);
+  assert.equal(label.placement,'right');
+  assert.ok(!overlaps(label.rect,above));
+});
+
+test('foreign text continuing the same visual row cannot push the teacher label away',()=>{
+  const anchor=rect(100,100,45,18),above=owned('flow',rect(70,78,200,18)),foreign=owned('float',rect(146,100,175,18));
+  const item=scoped('flow','a',anchor,65);
+  const [baseline]=layoutCorrectionAnnotations([item],[owned('flow',anchor),above],bounds,writing);
+  const [label]=layoutCorrectionAnnotations([item],[owned('flow',anchor),above,foreign],bounds,writing);
+  assert.equal(label.placement,'right');
+  assert.deepEqual(label.rect,baseline.rect);
+  assert.ok(overlaps(label.rect,foreign));
+});
+
+test('teacher labels from different regions may overlap while labels within one region avoid each other',()=>{
+  const anchor=rect(100,100,40,18);
+  const separate=layoutCorrectionAnnotations([scoped('flow','main',anchor,80),scoped('float','floating',anchor,80)],[owned('flow',anchor),owned('float',anchor)],bounds,writing);
+  assert.equal(separate.length,2);
+  assert.deepEqual(separate[0].rect,separate[1].rect);
+  const together=layoutCorrectionAnnotations([scoped('flow','main',anchor,80),scoped('flow','second',anchor,80)],[owned('flow',anchor)],bounds,writing);
+  assert.equal(together.length,2);
+  assert.ok(!overlaps(together[0].rect,together[1].rect));
+});
+
+test('a correction spanning regions avoids its own source regions and ignores unrelated writing',()=>{
+  const anchor=rect(100,100,45,18),above=owned('float',rect(70,78,200,18)),foreign=owned('unrelated',rect(146,100,175,18));
+  const item={...measured('cross',anchor,65),regionIds:['flow','float']};
+  const [baseline]=layoutCorrectionAnnotations([item],[owned('flow',anchor),above],bounds,writing);
+  const [label]=layoutCorrectionAnnotations([item],[owned('flow',anchor),above,foreign],bounds,writing);
+  assert.equal(label.placement,'right');
+  assert.deepEqual(label.rect,baseline.rect);
+  assert.ok(!overlaps(label.rect,above));
+});

@@ -236,12 +236,19 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     return {x:(client.x-bounds.left)/zoomRef.current-geometry.bodyX,y:(client.y-bounds.top)/zoomRef.current-geometry.bodyY};
   }
   function showPreview(shape:CanvasRectangle|null){previewRef.current=shape;setPreview(shape);}
-  function showWritingPreview(regions:CanvasRegionAttributes[]=[]){writingPreviewRef.current=regions;setWritingPreview(regions);}
+  function showWritingPreview(regions:CanvasRegionAttributes[]=[]){
+    if(!regions.length&&!writingPreviewRef.current.length)return;
+    writingPreviewRef.current=regions;setWritingPreview(regions);
+  }
+  function showCaretFormatting(){
+    editor?.view.dom.dispatchEvent(new CustomEvent('notebook:caret-activated'));
+  }
   function focusWriting(position:number,anchor=position){
     if(!editor||editor.isDestroyed)return;
     selectObjects(null);setSelected(null);
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.between(editor.state.doc.resolve(anchor),editor.state.doc.resolve(position))));
     editor.view.focus();
+    if(!gesture.current)showCaretFormatting();
   }
   function addWriting(at:Point){
     if(!editor||editor.isDestroyed||readOnly||writing.length>=MAX_CANVAS_REGIONS)return;
@@ -252,6 +259,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     tr=tr.setSelection(TextSelection.create(tr.doc,pos+2)).setStoredMarks(null);
     selectObjects(null);editor.view.dispatch(tr);setSelected(null);
     editor.view.focus();
+    showCaretFormatting();
   }
   function commitWriting(regions:CanvasRegionAttributes[]){
     if(!editor||editor.isDestroyed||readOnly)return;
@@ -297,7 +305,13 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     if(event.button!==0)return;
     const at=point({x:event.clientX,y:event.clientY});
     const inside=at.x>=0&&at.x<=geometry.bodyWidth&&at.y>=0&&at.y<=geometry.bodyHeight;
-    if(!inside)return;
+    if(!inside){
+      if(effectiveTool==='cursor'&&!readOnly&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+        selectObjects(null);setSelected(null);
+        begin(event,'select-paper',undefined,undefined,measureNotebookRegions(editor));
+      }
+      return;
+    }
     const regions=measureNotebookRegions(editor),ink=hitNotebookRegion(regions,event.clientX,event.clientY);
     if(effectiveTool==='text'){
       if(ink){
@@ -379,7 +393,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
         const selection=marqueeNotebookRegions(editor,g.regions??[],box);
         selectObjects({ranges:selection.ranges,regionIds:selection.regionIds});setSelected(null);
         viewport.current?.focus({preventScroll:true});
-      }else{
+      }else if(g.start.x>=0&&g.start.x<=geometry.bodyWidth&&g.start.y>=0&&g.start.y<=geometry.bodyHeight){
         const line=nearestNotebookLine(g.regions??[],g.client.x,g.client.y);
         if(line)focusWriting(line.position);
       }
@@ -390,6 +404,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     }
     showPreview(null);
     showWritingPreview();setMarquee(null);
+    if(!cancel&&g.kind==='text-selection')showCaretFormatting();
     queueEmptyCleanup.current();
   }
   function remove(){
@@ -445,7 +460,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
   }}>
     <div className="writing-scroll notebook-viewport" ref={viewport} tabIndex={0} aria-label="Notebook page" data-tool={effectiveTool} onPointerDownCapture={down} onPointerMove={move} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onDragStart={event=>{if(effectiveTool==='cursor'&&gesture.current)event.preventDefault();}} onDoubleClickCapture={event=>{
       if(effectiveTool!=='cursor'||!editor||editor.isDestroyed||editor.view.composing||readOnly||(event.target as HTMLElement).closest('button,input,a,[contenteditable="false"]'))return;
-      const at=point({x:event.clientX,y:event.clientY});if(at.y<0||at.x<0||at.x>geometry.bodyWidth)return;
+      const at=point({x:event.clientX,y:event.clientY});if(at.y<0||at.y>geometry.bodyHeight||at.x<0||at.x>geometry.bodyWidth)return;
       const line=nearestNotebookLine(measureNotebookRegions(editor),event.clientX,event.clientY);
       if(line){event.preventDefault();event.stopPropagation();focusWriting(line.position);}
     }}>
