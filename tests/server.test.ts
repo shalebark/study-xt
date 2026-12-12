@@ -104,6 +104,40 @@ test('selection submissions retain full context, round-trip their target, and in
   assert.ok(queue.some(item=>JSON.stringify(item.review.target)===JSON.stringify(target)));
 });
 
+test('server deduplicates pending live passage coverage despite seeded JSON, prefix edits, sources and subranges',async()=>{
+  const {request,env}=setup(),text='cat | cat',snapshot=textDocument(text);
+  await request('/api/pages/coverage','PUT',payload(text));
+  const submit=(id:string,snapshot:DocNode,target:{start:number;end:number;quote:string},sources:unknown[]=[])=>request('/api/pages/coverage/reviews','POST',{id,snapshot,target,sources});
+  assert.equal((await submit('first',snapshot,{start:0,end:3,quote:'cat'})).status,200);
+  const seeded:DocNode={type:'doc',attrs:{annotations:{version:1,initializedReviewIds:['first:marked']}},content:[{type:'paragraph',content:[{type:'text',text:'new '},{type:'text',text:'cat',marks:[{type:'reviewAnchor',attrs:{reviewId:'first'}}]},{type:'text',text:' | cat'}]}]};
+  const current={...payload('',1),content:seeded};assert.equal((await request('/api/pages/coverage','PUT',current)).status,200);
+  assert.equal((await submit('again',seeded,{start:4,end:7,quote:'cat'},[{id:'source',title:'More context',type:'text',text:'Fixture.'}])).status,200);
+  assert.equal((await submit('part',seeded,{start:5,end:7,quote:'at'})).status,200);
+  let page=(await allPages(env)).find(page=>page.id==='coverage')!;
+  assert.equal(page.reviews.length,1);
+  assert.equal((await submit('other-location',seeded,{start:10,end:13,quote:'cat'})).status,200);
+  page=(await allPages(env)).find(page=>page.id==='coverage')!;assert.equal(page.reviews.length,2);
+  const removed=textDocument('new cat | cat');removed.attrs={annotations:{version:1,initializedReviewIds:['first:marked']}};
+  assert.equal((await submit('retyped',removed,{start:4,end:7,quote:'cat'})).status,200);
+  page=(await allPages(env)).find(page=>page.id==='coverage')!;assert.equal(page.reviews.length,3);
+  const invalidReuse=await submit('first',seeded,{start:4,end:7,quote:'cat'});assert.equal(invalidReuse.status,409,'coverage cannot mask reuse of an existing ID for different content');
+});
+
+test('server pending coverage uses unseeded exact text, unions adjacent targets, and permits completed passages again',async()=>{
+  const {request,env}=setup(),text='abcdefghij',snapshot=textDocument(text);
+  await request('/api/pages/union','PUT',payload(text));
+  for(const [id,start,end] of [['left',0,5],['right',5,10]] as const){
+    assert.equal((await request('/api/pages/union/reviews','POST',{id,snapshot,sources:[],target:{start,end,quote:text.slice(start,end)}})).status,200);
+  }
+  const styled=structuredClone(snapshot);styled.content![0].content![0].marks=[{type:'bold'}];
+  const submission={id:'covered',snapshot:styled,sources:[],target:{start:0,end:10,quote:text}};
+  assert.equal((await request('/api/pages/union/reviews','POST',submission)).status,200);
+  let page=(await allPages(env)).find(page=>page.id==='union')!;assert.equal(page.reviews.length,2);
+  for(const review of page.reviews)await runTool(env,'review_page',{pageId:page.id,reviewId:review.id,snapshotHash:review.snapshotHash,corrections:[]},true);
+  assert.equal((await request('/api/pages/union/reviews','POST',submission)).status,200);
+  page=(await allPages(env)).find(page=>page.id==='union')!;assert.equal(page.reviews.length,3);
+});
+
 test('teacher corrections cannot escape a selected passage while legacy reviews stay readable',async()=>{
   const {request,env}=setup();
   const snapshot=textDocument('趣味は読書です。別の文。'),text=documentText(snapshot);

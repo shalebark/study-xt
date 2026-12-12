@@ -1,6 +1,7 @@
 import { documentText, emptyDocument, hashDocument, textDocument, validateCorrections, validateParent, validateReviewTarget, type Page, type Review, type Source, type DocNode, type Correction } from './model.ts';
 import { validateAnnotationReferences } from './annotations.ts';
 import { validateCanvasDocument } from './canvas.ts';
+import { pendingPassageCovered } from './review-coverage.ts';
 
 export interface NotebookEnv { DB: D1Database; BUCKET: R2Bucket; TEACHER_TOKEN?: string; NOTEBOOK_LOCAL_PREVIEW?: string }
 class HttpError extends Error { status:number; details:Record<string,unknown>; constructor(status: number, message: string, details: Record<string, unknown> = {}) { super(message); this.status=status; this.details=details; } }
@@ -161,6 +162,7 @@ async function markReview(env: NotebookEnv, pageId: string, value: Record<string
     if (existing.page_id!==pageId || existing.snapshot_hash!==hash || existing.sources!==JSON.stringify(sources) || (existing.target??null)!==targetJson) fail(409,'That review ID belongs to a different submission.');
     return page;
   }
+  if(pendingPassageCovered(snapshot,targetJson?JSON.parse(targetJson):undefined,page.reviews))return page;
   await env.DB.prepare("INSERT OR IGNORE INTO reviews (id,page_id,status,snapshot,snapshot_text,snapshot_hash,sources,corrections,submitted_at,target) VALUES (?,?,'marked',?,?,?,?,'[]',?,?)").bind(value.id,pageId,JSON.stringify(snapshot),documentText(snapshot),hash,JSON.stringify(sources),Date.now(),targetJson).run();
   const stored=await env.DB.prepare('SELECT * FROM reviews WHERE id=?').bind(value.id).first<ReviewRow>();
   if (!stored || stored.page_id!==pageId || stored.snapshot_hash!==hash || stored.sources!==JSON.stringify(sources) || (stored.target??null)!==targetJson) fail(409,'That review ID belongs to a different submission.');

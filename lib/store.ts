@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { documentText, newPage, validateParent, validateReviewTarget, type DocNode, type Page, type ReviewTarget, type Source } from './model.ts';
 import { stripAnnotationBindings } from './annotations.ts';
+import { pendingPassageCovered } from './review-coverage.ts';
 
 export type SaveStatus = 'saved' | 'saving' | 'offline' | 'syncing' | 'error';
 export interface PendingReviewTarget {
@@ -277,8 +278,8 @@ export class NotebookEngine {
     const snapshot = copy(page.content);
     const sources = copy(page.sources);
     const selected = target === undefined ? undefined : validateReviewTarget(documentText(snapshot), target);
-    const sameSubmission = (r: { snapshot: DocNode; sources: Source[]; target?: ReviewTarget }) => JSON.stringify(r.snapshot) === JSON.stringify(snapshot) && sourceSignature(r.sources) === sourceSignature(sources) && JSON.stringify(r.target??null) === JSON.stringify(selected??null);
-    if ([...this.reviews.values()].some(r => r.pageId === id && sameSubmission(r)) || page.reviews.some(r => r.status === 'marked' && sameSubmission(r))) {
+    const candidates=[...page.reviews,...[...this.reviews.values()].filter(job=>job.pageId===id).map(job=>({...job,status:'marked' as const}))];
+    if (pendingPassageCovered(snapshot,selected,candidates)) {
       this.publish({ message: selected ? 'This passage is already marked for review.' : 'This version is already marked for review.' }); return;
     }
     const job: ReviewJob = { id: crypto.randomUUID(), pageId: id, snapshot, sources, ...(selected ? {target:selected} : {}), createdAt: Date.now() };

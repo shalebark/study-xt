@@ -349,7 +349,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     {editable && <WritingCaret editor={editor} />}
     <PencilStrokeLayer editor={editor} />
     {showCorrections && <CorrectionOverlay editor={editor} corrections={corrections} />}
-    <EditorMenus editor={editor} page={page} flush={flush} allowEditing={editable} />
+    <EditorMenus editor={editor} page={page} pendingReviewTargets={pendingReviewTargets} flush={flush} allowEditing={editable} />
     {slash && editable && filteredCommands.length > 0 && <div className="slash-menu" id={`slash-menu-${page.id}`} role="listbox" aria-label="Insert text" style={{ left: slash.left, top: slash.top }}>
       {filteredCommands.map((command, index) => <button type="button" role="option" id={`slash-command-${page.id}-${index}`} aria-selected={index === slashIndex} key={command.name} onMouseDown={event => event.preventDefault()} onClick={() => runSlash(index)}><command.icon size={18} /><span>{command.name}<small>{command.hint}</small></span></button>)}
     </div>}

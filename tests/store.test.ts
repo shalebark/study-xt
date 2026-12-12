@@ -361,6 +361,37 @@ test('marking validates selected quote against the latest flushed writing',async
   assert.equal(engine.getSnapshot().pendingReviewTargets.length,0);
 });
 
+test('pending live passage coverage deduplicates seeded and shifted writing but permits a different repeated quote',async()=>{
+  const original='cat | cat',page=existingPage(original),{engine,server}=setup([page]);await engine.initialize();
+  await engine.mark(page.id,{start:0,end:3,quote:'cat'});
+  const review=engine.getPage(page.id)!.reviews[0];
+  const shifted:DocNode={type:'doc',attrs:{annotations:{version:1,initializedReviewIds:[`${review.id}:marked`]}},content:[{type:'paragraph',content:[{type:'text',text:'new '},{type:'text',text:'cat',marks:[{type:'reviewAnchor',attrs:{reviewId:review.id}}]},{type:'text',text:' | cat'}]}]};
+  await engine.update(page.id,{content:shifted,sources:[{id:'context',type:'text',title:'Added context',text:'Fixture.'}]});
+  await engine.mark(page.id,{start:4,end:7,quote:'cat'});
+  await engine.mark(page.id,{start:5,end:7,quote:'at'});
+  assert.equal(server.reviewCalls,1);
+  assert.match(engine.getSnapshot().message??'',/already marked/);
+  await engine.mark(page.id,{start:10,end:13,quote:'cat'});
+  assert.equal(server.reviewCalls,2);
+  assert.equal(server.pages.get(page.id)!.reviews.length,2);
+});
+
+test('offline pending coverage survives format-only changes while removed and completed anchors permit resubmission',async()=>{
+  const text='alpha beta',page=existingPage(text),{engine,storage,server,setOnline}=setup([page]);await engine.initialize();setOnline(false);
+  const selected={start:0,end:10,quote:text};await engine.mark(page.id,selected);
+  const styled=textDocument(text);styled.content![0].content![0].marks=[{type:'bold'}];
+  await engine.update(page.id,{content:styled});await engine.mark(page.id,{start:0,end:5,quote:'alpha'});
+  assert.equal(storage.reviews.size,1);
+  setOnline(true);await engine.sync();
+  const review=engine.getPage(page.id)!.reviews[0],removed=textDocument(text);
+  removed.attrs={annotations:{version:1,initializedReviewIds:[`${review.id}:marked`]}};
+  await engine.update(page.id,{content:removed});await engine.mark(page.id,selected);
+  assert.equal(server.reviewCalls,2,'removed bindings are not silently reattached to identical text');
+  for(const result of server.pages.get(page.id)!.reviews)result.status='reviewed';
+  await engine.sync();await engine.mark(page.id,selected);
+  assert.equal(server.reviewCalls,3,'completed passages may be reviewed again');
+});
+
 test('conflict copies and moved review snapshots cannot retain opaque references to another page',async()=>{
   const page=existingPage('A cat.');const {engine,server,setOnline}=setup([page]);await engine.initialize();setOnline(false);
   const content:DocNode={type:'doc',attrs:{annotations:{version:1,initializedReviewIds:['older_pending:marked']}},content:[{type:'paragraph',content:[{type:'text',text:'Local ',marks:[{type:'bold'}]},{type:'text',text:'cat',marks:[{type:'reviewAnchor',attrs:{reviewId:'older_pending'}}]}]}]};

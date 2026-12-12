@@ -6,7 +6,8 @@ import type { Editor } from '@tiptap/react';
 import { Bold, Italic, Underline, Strikethrough, Highlighter, Copy, Scissors, Clipboard, Check, ScanText, ChevronDown } from 'lucide-react';
 import { clipboardContents, writeClipboard } from '../lib/clipboard.ts';
 import { documentText, type Page, type Review } from '../lib/model.ts';
-import { markForReview } from '../lib/store.ts';
+import { markForReview, type PendingReviewTarget } from '../lib/store.ts';
+import { pendingPassageCovered } from '../lib/review-coverage.ts';
 import { COLOR_PALETTE, PENCIL_COLORS, FONT_FAMILIES, FONT_SIZES, floatingPosition, isFontFamily, isTextColor, sameEditorSelection, selectionDocumentRange } from '../lib/editor-formatting.ts';
 
 type Anchor = { left: number; right: number; top: number; bottom: number };
@@ -19,6 +20,7 @@ export interface EditorMenusProps {
   review?: Review;
   flush: () => void;
   allowEditing: boolean;
+  pendingReviewTargets?: PendingReviewTarget[];
 }
 
 function paletteLabel(kind:string | null) {
@@ -46,7 +48,7 @@ function selectionAppearance(editor: Editor): Pick<SelectionState, 'active' | 'c
   };
 }
 
-export default function EditorMenus({ editor, page, flush, allowEditing }: EditorMenusProps) {
+export default function EditorMenus({ editor, page, flush, allowEditing, pendingReviewTargets = [] }: EditorMenusProps) {
   const [portalHost,setPortalHost] = useState<HTMLElement|null>(null);
   useEffect(()=>{setPortalHost(editor?.view.dom.closest<HTMLElement>('.notebook-app') ?? document.body);},[editor]);
   const [selection, setSelection] = useState<SelectionState | null>(null);
@@ -67,6 +69,15 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
   const [colorMenu, setColorMenu] = useState<'text' | 'highlight' | 'underline' | 'strike' | null>(null);
   const paletteMenu = useRef<HTMLDivElement>(null);
   const editable = allowEditing && page.section === 'student';
+  const selectionAlreadyPending = () => {
+    if (!editor || editor.isDestroyed || !selectionRef.current) return false;
+    const {from,to}=selectionRef.current;
+    if(from===to)return false;
+    const doc=editor.getJSON(),range=selectionDocumentRange(editor.state.doc,from,to);
+    return pendingPassageCovered(doc,{...range,quote:documentText(doc).slice(range.start,range.end)},[
+      ...page.reviews,...pendingReviewTargets.map(item=>({id:item.reviewId,snapshot:item.snapshot,target:item.target,status:'marked' as const})),
+    ]);
+  };
   const editableRef = useRef(editable);
   editableRef.current = editable;
   const flushRef = useRef(flush);
@@ -181,6 +192,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
     setMarking(true);
     try {
       restoreSelection(); flush();
+      if(selectionAlreadyPending()){notice('This passage is already marked for review.');return;}
       const range = selectionDocumentRange(editor.state.doc, editor.state.selection.from, editor.state.selection.to);
       const text = documentText(editor.getJSON());
       if (range.end <= range.start) throw new Error('Select the writing you want reviewed.');
@@ -192,7 +204,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       notice('Saved for review.');
     } catch (error) { notice(error instanceof Error ? error.message : 'This selection could not be marked.', true); }
     finally { setMarking(false); }
-  }, [editor, editable, marking, restoreSelection, flush, page.id]);
+  }, [editor, editable, marking, restoreSelection, flush, page, pendingReviewTargets]);
 
   const format = useCallback((action: (current: Editor) => void) => {
     if (!editor || !editable || !selectionRef.current) return;
@@ -386,6 +398,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
   }
   const active = (name: string) => selection?.active.split('|').includes(name) ?? false;
   const hasSelection = !!selectionRef.current && selectionRef.current.to > selectionRef.current.from;
+  const alreadyPending = hasSelection && selectionAlreadyPending();
   const menus = <>
     {hover && !selection && !context && <div className="text-style-hint" role="tooltip" style={{ left: hover.left, top: hover.top }}>{hover.label}</div>}
     {selection && editable && !context && <div ref={formatMenu} className="selection-format-menu" role="toolbar" aria-label="Format writing" aria-orientation="horizontal" style={{ position: 'fixed', ...formatPosition }} onKeyDown={event => {
@@ -409,7 +422,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       <select className="format-family-select" aria-label="Font family" value={selection.fontFamily} onChange={event => { const value = event.currentTarget.value; if (isFontFamily(value)) format(current => { current.commands.setMark('textStyle', { fontFamily: value }); }); }}>{FONT_FAMILIES.map(family => <option key={family.value} value={family.value}>{family.name}</option>)}</select>
       <select className="format-size-select" aria-label="Font size" value={selection.fontSize} onChange={event => { const value = event.currentTarget.value || null; format(current => { current.commands.setMark('textStyle', { fontSize: value }); }); }}><option value="">Size</option>{FONT_SIZES.map(size => <option key={size} value={size}>{size.slice(0, -2)}</option>)}</select>
       <button type="button" className="format-color-trigger" aria-label="Highlight color" title="Highlight selected text" aria-haspopup="menu" aria-expanded={colorMenu === 'highlight'} onMouseDown={event => event.preventDefault()} onClick={() => setColorMenu(menu => menu === 'highlight' ? null : 'highlight')}><Highlighter size={16} /><ChevronDown size={10} /></button>
-      <button type="button" className="selection-review-action" disabled={marking || !hasSelection} onMouseDown={event => event.preventDefault()} onClick={() => void mark()}><Check size={15} />{marking ? 'Saving…' : 'Mark for review'}</button>
+      <button type="button" className="selection-review-action" disabled={marking || !hasSelection || alreadyPending} onMouseDown={event => event.preventDefault()} onClick={() => void mark()}><Check size={15} />{marking ? 'Saving…' : alreadyPending ? 'Already marked' : 'Mark for review'}</button>
       {colorMenu && <div ref={paletteMenu} className="format-color-palette" role="menu" aria-label={`${paletteLabel(colorMenu)} options`} onKeyDown={event => {
         if (!paletteMenu.current) return;
         const options = Array.from(paletteMenu.current.querySelectorAll<HTMLButtonElement>('button'));
@@ -443,7 +456,7 @@ export default function EditorMenus({ editor, page, flush, allowEditing }: Edito
       <button type="button" className="editor-context-item" role="menuitem" disabled={!editable} onClick={() => void paste()}><Clipboard size={15} /><span>Paste</span><small className="editor-menu-shortcut">Ctrl/⌘ V</small></button>
       <button type="button" className="editor-context-item" role="menuitem" onClick={() => { editor?.chain().focus(undefined, {scrollIntoView:false}).selectAll().run(); setContext(null); scheduleSelection(); }}><ScanText size={15} /><span>Select all</span><small className="editor-menu-shortcut">Ctrl/⌘ A</small></button>
       <hr />
-      {editable && hasSelection && <button type="button" className="editor-context-item" role="menuitem" disabled={marking} onClick={() => void mark()}><Check size={15} /><span>{marking ? 'Saving…' : 'Mark for review'}</span></button>}
+      {editable && hasSelection && <button type="button" className="editor-context-item" role="menuitem" disabled={marking || alreadyPending} onClick={() => void mark()}><Check size={15} /><span>{marking ? 'Saving…' : alreadyPending ? 'Already marked' : 'Mark for review'}</span></button>}
     </div>}
   </>;
   return portalHost ? createPortal(menus,portalHost) : menus;
