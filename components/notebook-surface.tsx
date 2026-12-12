@@ -7,6 +7,7 @@ import { TextSelection } from '@tiptap/pm/state';
 import { Hand, MousePointer2, Type, GripVertical, Square, Minus, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
 import { canvasMetadata, ROW_HEIGHT, MAX_CANVAS_ROWS, MAX_CANVAS_REGIONS, MAX_CANVAS_RECTANGLES, type CanvasRectangle, type CanvasRegionAttributes } from '../lib/canvas.ts';
 import { notebookToolShortcut } from '../lib/notebook-shortcuts.ts';
+import { notebookWritingContinuationHit } from '../lib/notebook-writing-hit.ts';
 import { clampNotebookZoom, overviewDragScrollDelta, paperXToStoredX, storedXToPaperX, notebookOverviewGeometry } from '../lib/notebook-navigation.ts';
 import type { DocNode } from '../lib/model.ts';
 import { pencilStroke } from '../lib/pencil-strokes.ts';
@@ -238,7 +239,22 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
     if(effectiveTool==='text'){
       const region=(event.target as HTMLElement).closest<HTMLElement>('.canvas-region,.notebook-flow');
       if(region&&hitsWriting(region,event.clientX,event.clientY)){setSelected(null);return;}
-      if(!readOnly&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&at.x>=0&&at.x<=geometry.bodyWidth&&at.y>=0&&at.y<=geometry.bodyHeight)begin(event,'place');
+      if(!readOnly&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&at.x>=0&&at.x<=geometry.bodyWidth&&at.y>=0&&at.y<=geometry.bodyHeight){
+        const continuation=notebookWritingContinuationHit(editor,event.clientX,event.clientY,region?.matches('.canvas-region')?region:null);
+        if(continuation){
+          setSelected(null);
+          // Keep native whitespace drag-selection within the same writing.
+          if(continuation.region===region)return;
+          event.preventDefault();event.stopPropagation();
+          const selection=event.shiftKey
+            ?TextSelection.between(editor.state.doc.resolve(editor.state.selection.anchor),editor.state.doc.resolve(continuation.position))
+            :TextSelection.create(editor.state.doc,continuation.position);
+          editor.view.dispatch(editor.state.tr.setSelection(selection));
+          editor.view.focus();
+          return;
+        }
+        begin(event,'place');
+      }
       return;
     }
     if(effectiveTool==='rectangle'){
@@ -314,6 +330,7 @@ export default function NotebookSurface({editor,readOnly,pageId,children}:{edito
         <div className="notebook-scale" style={{position:'absolute',left:paperLeft,top:INSET,width:paperWidth*zoom,height:worldHeight*zoom}}>
           <div className="notebook-world" ref={world} data-canvas-zoom={zoom} style={{width:paperWidth,minHeight:Math.max(view.height-INSET*2,shapeBottom),'--notebook-region-unit':`${geometry.bodyWidth/940}px`,'--notebook-content-height':`${contentExtent}px`,transform:`scale(${zoom})`,transformOrigin:'0 0'} as CSSProperties}>
             {floatingCSS&&<style>{floatingCSS}</style>}
+            <div className="notebook-body-rules" aria-hidden="true" style={{left:geometry.bodyX,top:geometry.bodyY,width:geometry.bodyWidth,height:Math.max(geometry.bodyHeight,contentExtent),'--notebook-rule-phase':`${-(geometry.bodyY%ROW_HEIGHT)}px`} as CSSProperties}/>
             {children}
             {!readOnly&&writing.map((region,index)=>{
               const r=writingPreview?.id===region.id?{...region,...writingPreview}:region;

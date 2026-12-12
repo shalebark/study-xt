@@ -30,12 +30,30 @@
   padding:42px var(--notebook-gutter) 140px;
   transform-origin:0 0;
   background-color:var(--paper,#fcfcf8);
-  background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 29px,#c9d2d940 29px,#c9d2d940 30px);
-  background-size:100% 30px;
   background-clip:content-box;
 }
 .notebook-world>.notebook-paper { width:100%; max-width:none; margin:0; }
-.notebook-world>.notebook-paper>.page-title-wrap { margin-bottom:48px; }
+.notebook-world>.notebook-paper>.page-title-wrap { position:relative; margin-bottom:48px; }
+.notebook-world>.notebook-paper>.page-title-wrap::after {
+  content:"";
+  position:absolute;
+  top:60px;
+  left:0;
+  right:0;
+  height:6px;
+  transform:translateY(-50%);
+  background:url('/assets/notebook-header-divider.svg') left center / 100% 6px no-repeat;
+  opacity:.85;
+  pointer-events:none;
+}
+.notebook-body-rules {
+  position:absolute;
+  z-index:0;
+  background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 29px,#c9d2d940 29px,#c9d2d940 30px);
+  background-size:100% 30px;
+  background-position:0 var(--notebook-rule-phase,-6px);
+  pointer-events:none;
+}
 /* Small SVG tiles keep the cut edge irregular without filtering
    the entire notebook. The center remains transparent. */
 .notebook-paper-edge {
@@ -259,12 +277,10 @@
   z-index:32;
   border:0;
   border-radius:1px 3px 2px 4px;
-  outline:1px dashed transparent;
-  outline-offset:5px;
+  outline:none;
   background:none;
   pointer-events:none;
 }
-.notebook-floating-frame.is-selected,.notebook-floating-frame.is-moving { outline-color:#7e89886b; }
 .notebook-writing-grip,.notebook-writing-resize {
   position:absolute;
   display:grid;
