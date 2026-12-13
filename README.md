@@ -2,15 +2,17 @@
 
 A browser-first Japanese study notebook. Write continuously on a wide ruled page or place an independent writing area where you need it. Attach sources, select a passage for review, and receive red-pen corrections on that editable page. Teacher marks sit above the words when space permits, or nearby to the right. Editing corrected text removes its marks; native undo/redo restores them. Teacher notes are readable by the learner and writable only through the teacher API/MCP credential.
 
+Product behavior, design philosophy, interaction rules, visual references and known limitations are versioned in the [specification repository](docs/specifications/README.md). Start there before changing the experience.
+
 ## First version
 
 - Hover/focus side-folder drawers for page creation, nesting and search; a matching Sources drawer on the right.
 - Markdown editing shortcuts and a selection toolbar for weight, underline, font, color, size and highlight.
 - Traditional one-line Enter and natural wrapping, with 16px default writing and selectable 8–36px sizes. Student and teacher writing use distinct local handwriting fonts.
-- Cursor mode for continuous writing and native text selection; Text mode for independent writing areas with move/resize grips.
+- Select mode for editing existing writing, moving regions and box selection; Text mode for creating independent writing areas and native text highlighting.
 - Page pan/zoom, rectangle annotations and a drag-to-pan overview, with a compact tool strip and shortcut badges at the lower left.
 - Right-click copy/paste controls, including selected copying without teacher corrections.
-- Selected-passage reviews with red margin checks, nearby corrections and local explanation popovers; no separate reviewed-copy mode.
+- Selected-passage reviews with an inline pending marker, duplicate prevention, nearby teacher corrections and local explanations; no separate reviewed-copy mode.
 - Read-only teacher pages and sources, enforced on the server.
 - Local IndexedDB saving, offline edits, queued reviews/uploads and conflict copies.
 - Text, audio, image and PDF sources; timestamped transcript playback.
@@ -22,15 +24,15 @@ The browser is the current product surface. Typing is the focus; pen/stylus inpu
 
 `/` opens the wide notebook. `/canvas` is a compatibility alias for the same interface; there is no mode-switch link. The earlier spatial-writing experiment remains in Git on `codex/vertical-canvas-experiment`, with its starting revision preserved on `codex/notebook-before-vertical-canvas`.
 
-Cursor mode (`1`) keeps ordinary continuous writing: click blank paper to place the native caret at the line's left edge, or drag across writing to select text. Text mode (`2`) creates an independent writing area when you click blank ruled paper. Its Enter and wrapped lines continue from that area's starting left edge; use its grip to move or resize it. Both kinds of writing share one document, formatting, review and undo history.
+Select mode (`1`) edits writing on click, moves regions when dragging their ink, and box-selects from blank paper or the margins. Clicking blank ruled rows places the caret on that row in the permanent main region. Text mode (`2`) creates an independent writing area on blank ruled paper; dragging existing writing highlights text. Its Enter and wrapped lines continue from its own left edge. Regions may overlap, and visible grips/borders are omitted. Selected regions expose formatting controls; Up/Down follows visual lines within the current region while preserving horizontal intent. Both kinds of writing share one document, review model and undo history. See the [full interaction matrix](docs/specifications/interactions.md).
 
-The lower-left tool strip includes Cursor, Text, hand/pan, rectangle, undo, redo and deletion of a selected rectangle, with badges for keyboard shortcuts. Shortcuts do not interrupt typing or Japanese IME composition. Hold Space to pan temporarily when focus is outside editing. Rectangles can be moved and resized without rearranging the writing. The notebook frame, title and edge drawers stay in place, and teacher pages retain the same read-only permissions.
+The lower-left tool strip includes Select, Text, hand/pan, rectangle, undo, redo and deletion of selected objects, with badges for keyboard shortcuts. Shortcuts do not interrupt typing or Japanese IME composition. Hold Space to pan temporarily when focus is outside editing. Rectangles can be moved and resized without rearranging the writing. The notebook frame, title and edge drawers stay in place, and teacher pages retain the same read-only permissions.
 
 Zoom controls and Ctrl/Command+wheel change the local view. The lower-right overview pans by dragging; clicking without dragging leaves the view unchanged. View position and zoom are device-local preferences. They do not change stored font sizes, create document edits or add undo steps. Browser QA confirmed the writing still has a computed 16px size at 120% view zoom.
 
 Rectangle annotations remain in document metadata. Horizontal positions and widths use a normalized 940-unit basis, projected onto the responsive writing width; their origin is the writing body, below the title. Vertical positions use 30px rows. Rectangles stay attached to paper coordinates when text reflows.
 
-Stored writing remains ordinary blocks. With independent writing areas, canvas metadata version 2 records `flowBlockCount` for the main writing and contiguous block counts for floating areas in creation order. The editor reconstructs a `notebookFlow` followed by `canvasRegion` view nodes; those wrappers are not stored as writing. Notes without floating areas use version 1 shape-only metadata. Older version 1 region maps remain ordinary main-flow writing in this notebook. These conversions preserve text, annotation bindings and immutable review snapshots, while older renderers can still read every stored block.
+Stored writing remains ordinary blocks. With independent writing areas, canvas metadata version 2 records `flowBlockCount` for the main writing and contiguous block counts for floating areas in creation order. The editor reconstructs a `notebookFlow` followed by `canvasRegion` view nodes; those wrappers are not stored as writing. Notes with default main-flow geometry and no floating areas can use version 1 shape-only metadata; moved main-flow geometry requires version 2 even without independent areas. Older version 1 region maps remain ordinary main-flow writing in this notebook. These conversions preserve text, annotation bindings and immutable review snapshots, while older renderers can still read every stored block.
 
 Desktop and phone-sized browser geometry, overview dragging and click-without-drag behavior have been checked. Physical mobile touch, Japanese IME and on-screen keyboard behavior remain unverified.
 

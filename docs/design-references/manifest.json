@@ -1,0 +1,32 @@
+[
+  {
+    "file": "compact-tool-strip-reference.png",
+    "originalAttachment": "codex-clipboard-f0ceadf8-c418-4b1f-9d85-9889f0e2c222.png",
+    "bytes": 3554,
+    "sha256": "9ab7ea206ccb13c554b8deb4cd7c2a2a95af665cadee18147d7aa6a38a9ba196"
+  },
+  {
+    "file": "notebook-layout-sketch.png",
+    "originalAttachment": "codex-clipboard-e10046e5-eb10-49ab-9e6a-0a18405f11ee.png",
+    "bytes": 125795,
+    "sha256": "103a5327a0da61ed05baaf7c3b4e52ac8243679f06400d8170bc327a3fd6cdd8"
+  },
+  {
+    "file": "pencil-momentum-reference.png",
+    "originalAttachment": "codex-clipboard-87033977-859a-4669-a516-31a69f01bcab.png",
+    "bytes": 26749,
+    "sha256": "2bcdea5ec5cf833259d89fc61b7ac72c2a79a78a12da4cfd469416d2960facdb"
+  },
+  {
+    "file": "pencil-texture-reference.png",
+    "originalAttachment": "codex-clipboard-26b2d52d-7099-4673-97eb-8906f594bb6b.png",
+    "bytes": 23267,
+    "sha256": "ea3331d143cdfa3f9aafcc419e0d19bd1762f3e4c73986acf7f95a1fda258c03"
+  },
+  {
+    "file": "vertical-tool-strip-reference.png",
+    "originalAttachment": "codex-clipboard-da8afe5e-a33c-4a36-92c3-7b6b49b71733.png",
+    "bytes": 3526,
+    "sha256": "181ac4310c0318e185f620df51810df7cca20131fad4a30ea34d0ebc4a33a8a1"
+  }
+]
