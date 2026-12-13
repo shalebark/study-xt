@@ -51,7 +51,7 @@ Audio, image, PDF, pasted text, raw SRT/VTT, plain text and transcript JSON reta
 
 ## 4. Write, place and format
 
-Keep the [accepted pointer matrix](../specifications/interactions.md#pointer-matrix). The active tool gains a name as well as an icon. Show a short explanation on focus or first use. Do not introduce permanent grips or hover rectangles.
+Keep the [accepted pointer matrix](../specifications/interactions.md#pointer-matrix). The active tool gains a name as well as an icon. Keep 1 and 2 in the lower-right corners of their buttons, with a spacebar symbol inside Pan. Hide shortcut badges on phones. Show a short explanation on focus or first use. Do not introduce permanent grips or hover rectangles.
 
 | Intent | Desktop behavior | Proposed touch behavior |
 | --- | --- | --- |

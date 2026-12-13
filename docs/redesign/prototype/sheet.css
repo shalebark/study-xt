@@ -89,7 +89,7 @@ h2 i{font-size:21px}
 #tools button[aria-pressed=true],.primary,#transport button[data-do=play],#mini button[data-do=play]{background:var(--teal);color:white;box-shadow:inset 0 1px #ffffff21,0 1px 3px #12373119}
 #tools button[aria-pressed=true]:hover,.primary:hover,#transport button[data-do=play]:hover,#mini button[data-do=play]:hover{background:#0e514c}
 #tools svg{width:19px;height:19px}
-#tools kbd{position:absolute;pointer-events:none;left:calc(100% + 12px);color:#5f6963;font:12px/18px var(--sans);min-width:18px;background:#f4f5ef;border:1px solid #e3e6df;padding:0 3px;border-radius:4px}
+#tools kbd{position:absolute;pointer-events:none;right:2px;bottom:1px;color:inherit;font:600 10px/12px var(--sans);min-width:9px;opacity:.9}
 hr{height:1px;margin:4px;border:0;background:#dde1da;align-self:stretch}
 #tools .hint{position:absolute;bottom:calc(100% + 9px);left:0;font:600 12px/1.4 var(--sans);color:var(--teal);min-width:36px;text-align:center;width:100%}
 #tools .hint.tiny{font-size:11px;letter-spacing:-.4px}
@@ -104,7 +104,10 @@ hr{height:1px;margin:4px;border:0;background:#dde1da;align-self:stretch}
 #zoom svg{height:16px;width:16px}
 #zoom button:nth-child(2){min-width:42px}
 @container(max-width:1100px){#tools{left:11px}#camera{right:6px}#zoom button{min-width:28px}#zoom button:nth-child(2){min-width:39px}}
-@container(max-width:940px){#map{display:none}#tools kbd{display:none}}
+#tools button:has(kbd) svg{transform:translate(-2px,-2px)}
+#tools [data-do=hand] kbd{font-size:0}
+#tools [data-do=hand] kbd:after{content:"␣";font:600 12px/12px "Segoe UI Symbol",sans-serif}
+@container(max-width:940px){#map{display:none}}
 
 /* Listening companion */
 #source{display:flex;flex-direction:column;flex:0 0 clamp(364px,30vw,442px);border:1px solid #38443519;border-radius:16px;overflow:hidden;background:#fffffc;z-index:7;--p:23px}
@@ -236,6 +239,7 @@ hr{height:1px;margin:4px;border:0;background:#dde1da;align-self:stretch}
   #world{padding-top:50px}
   #tools{left:50%;transform:translateX(-50%);bottom:calc(9px + env(safe-area-inset-bottom));flex-direction:row;gap:0;padding:4px;border-radius:15px}
   #tools button{height:44px;width:44px;min-width:44px}
+  #tools button:has(kbd) svg{transform:none}
   #tools .mobile{display:flex;font-size:12px;font-weight:600;min-width:51px}
   #tools .wide,#tools kbd,#camera,#tools .hint{display:none}
   #tools hr{width:1px;height:30px;margin:7px 4px}

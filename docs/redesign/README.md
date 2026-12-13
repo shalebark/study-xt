@@ -19,6 +19,12 @@ Open **index.html** in a browser from a local copy of this folder. It works offl
 
 The scenes reset independently. This is an interaction prototype with fictional writing, one prerecorded synthetic voice and a scripted correction. The editing, audio and search controls run locally. Page creation, uploads, synchronization, teacher services and the production spatial editor are outside the prototype. The primary review action follows one sample sentence. See the [verification limits](design-record.md#verification).
 
+## Edge cases · Review pages 13–15
+
+In the existing notebook, **Text (2)** creates independent areas anywhere on blank ruled paper. **Select (1)** drags writing to move it. The demo only creates areas below the final paragraph and only moves the example gloss. The full behavior remains in the product design.
+
+Typing or pasting past the right edge wraps to the current area's left edge. Moving closer to the edge can make it wrap sooner. You can edit your own corrected words. Undo restores both the original text and its marks. Teacher-owned pages remain read-only.
+
 ## Compare the screens
 
 | Study task | Current app | Proposed desktop | Proposed phone |
@@ -33,4 +39,4 @@ The scenes reset independently. This is an interaction prototype with fictional 
 
 ![Three proposed phone screens showing playback, passage marking and the local teacher explanation.](mocks/phone-study.png)
 
-The [editable design review](review.html) prints as twelve landscape pages with backgrounds enabled. The [asset record](assets.md) identifies the illustration prompt, audio, fonts, captures and licenses. The existing app needs no configuration changes to view the proposal.
+The [editable design review](review.html) prints as fifteen landscape pages with backgrounds enabled. The [asset record](assets.md) identifies the illustration prompt, audio, fonts, captures and licenses. The existing app needs no configuration changes to view the proposal.

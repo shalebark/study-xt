@@ -127,6 +127,16 @@ img{display:block}
 .swatch i{width:54px;height:54px;display:block;border-radius:50%;border:1px solid #173b3922}
 .swatch strong{font-weight:600}
 .swatch span{color:var(--muted);font:18px Consolas,monospace;margin-left:auto}
+.edgePair,.edgeInfo{display:grid;grid-template-columns:614px 614px;gap:56px;margin-top:28px}
+.edgePair h3{margin-bottom:18px}
+.edgePair p{margin-top:21px;font-size:21px}
+.edgeInfo{margin-top:24px}
+.edgeInfo .item{padding:14px 0 0}
+.edgeInfo p{font-size:20px}
+.paperDemo{position:relative;background:repeating-linear-gradient(transparent 0 41px,#dce4e5 41px 42px) #fcfcf8;width:614px;height:288px;box-shadow:0 3px 24px #24372e12;border-block:18px solid #fcfcf8;background-origin:content-box}
+.ink{position:absolute;left:20px;right:20px;color:#3f423e;font:24px/42px Zen}
+.ink.side{color:#286d90}
+.ink .caret{height:26px;position:absolute;width:2px;top:8px;left:-4px;background:#155f59;transform:skew(-12deg)}
 </style>
 <body>
 <main>
@@ -152,7 +162,7 @@ const item=(label,text,num='')=>'<div class="item"><h3>'+(num?'<span class="num"
 const head=(title,copy)=>'<div class="head"><h2>'+title+'</h2><p>'+copy+'</p></div>';
 const page=(name,css,body,credit,right='Fictional example')=>{
  const n=String(main.children.length+1).padStart(2,'0');
- main.insertAdjacentHTML('beforeend','<article class="sheet '+css+'"><div class="folio"><span>Study <em>'+name+'</em></span><i>'+n+'　/　12</i></div>'+body+'<div class="foot"><span>'+credit+'</span><span>'+right+'</span></div></article>');
+ main.insertAdjacentHTML('beforeend','<article class="sheet '+css+'"><div class="folio"><span>Study <em>'+name+'</em></span><i>'+n+'　/　15</i></div>'+body+'<div class="foot"><span>'+credit+'</span><span>'+right+'</span></div></article>');
 };
 
 page('The proposal','full mist',
@@ -266,6 +276,29 @@ page('Recommendation','dark',
   '<div><label>Then　 /　 Touch</label>'+item('Check with real learners','Watch for accidental moves, a hidden caret and uncertainty about who can see a request. Test Japanese conversion on an actual phone.')+'</div></div>'+
   '<div style="border-top:1px solid var(--line);margin-top:54px;padding-top:32px;display:grid;grid-template-columns:1fr 1fr;gap:74px"><div><label>What changed after critique</label><p style="font-size:20px">The pending line now ends at the last selected character. The phone keeps the vocabulary gloss and replay controls. The explanation replaces the tool row.</p></div><div><label>What this establishes</label><p style="font-size:20px">Browser checks exercised playback, search, selection and correction edits. The concept has no live teacher, sync service or measured learning outcomes.</p></div></div>',
   'Study　 /　 Proposal based on shalebark/study-xt · 0ef1b0b','13 December 2026');
+const pair=(title,desc,body)=>'<section><h3>'+title+'</h3>'+body+'<p>'+desc+'</p></section>';
+const example=(x,y,lines,origin=false)=>'<div class="paperDemo"><div class="ink" style="top:0">トンネルを抜けると、海が見えた。</div><div class="ink" style="top:42px">赤い電車が来た。</div><div class="ink side" style="left:'+x+'px;top:'+y+'px">'+(origin?'<i class="caret"></i>':'')+lines+'</div></div>';
+page('Edge cases　 /　 1 of 3','',
+ head('Where does new writing start?','The same blank space has two uses. The active tool tells you which one a click will choose.')+
+ '<div class="edgePair">'+
+ pair('Select　 1','Click to the right of the second sentence. The caret goes immediately after the last character. Study adds no spaces.',example(219,42,'',true))+
+ pair('Text　 2','Click the blank part of the same row. A new writing area starts at that horizontal position. The blue example is independent of the black text.',example(346,42,'車窓からの景色',true))+
+ '</div><div class="edgeInfo"><div>'+item('Inside the writing','Both tools place a caret when you click a character. Drag with Text to highlight words. Drag with Select to move the writing area.')+'</div><div>'+item('Outside the writing','A blank drag starts a box selection. A margin click creates nothing. The gap below the title stays blank. Unused independent areas disappear when abandoned.')+'</div></div>',
+ 'The notebook supports both tools. The demo only places areas below the last paragraph and moves the sample gloss.','Interaction diagrams　 /　 Desktop');
+page('Edge cases　 /　 2 of 3','mist',
+ head('Move the note. Keep its words.','With Select, drag the ink of a side note to move it. The other writing stays where it was.')+
+ '<div class="edgePair">'+
+ pair('Before the move','The side note has its own left edge. Typing or pasting past the available width wraps to that edge. The main paragraph follows its own width.',example(45,126,'電車の窓から見える青い海を忘れたくない。'))+
+ pair('After the move','Move closer to the right edge and the note can become narrower. Its text wraps again. The extra visual lines add no characters to the stored sentence.',example(330,84,'電車の窓から見える青い海を忘れたくない。'))+
+ '</div><div class="edgeInfo"><div>'+item('A move is one undo step','The area snaps to a ruled row. Drag a selected group to preserve spacing. Undo restores its position. Escape cancels a drag in progress.')+'</div><div>'+item('What stays attached','A correction travels with its own writing area. Overlapping areas can cover each other. A drawn rectangle stays at its paper coordinates when the text reflows.')+'</div></div>',
+ 'Enter adds a real line break. A soft wrap only changes the display. Explicit breaks in pasted plain text remain breaks.','Interaction diagrams　 /　 Desktop');
+page('Edge cases　 /　 3 of 3','',
+ head('Can I edit a corrected word?','Yes. The learner can edit their own sentence at any time. The teacher’s original record stays intact.')+
+ '<div class="edgePair">'+
+ pair('1　Read the mark','The red に is a suggestion above the original を. Click in the sentence to edit it directly, or use the proposed Edit action to select the exact character.',crop('focus',140,397,392,184,614,'shadow'))+
+ pair('2　Type the change','Typing に removes the affected strike and suggestion. Undo restores the old text and its mark together. Redo removes them again.',crop('revised',140,397,392,184,614,'shadow'))+
+ '</div><div class="edgeInfo"><div>'+item('If you edit somewhere else','Adding words before an unchanged correction shifts its anchor. Retyping the old particle later does not revive a deleted correction. Undo can restore it.')+'</div><div>'+item('If the teacher is still reviewing','The teacher sees the exact submitted passage with its original context. Keep writing. A changed passage can be marked again. Teacher-owned notes remain read-only.')+'</div></div>',
+ 'Try scene 06 in the walkthrough. Choose Edit を in my sentence, type に and press Ctrl or Command + Z.','Fictional correction　 /　 Same page');
 function fit(){document.querySelectorAll('.sheet').forEach(el=>el.style.zoom=Math.min(1,innerWidth/1440));}
 window.addEventListener('resize',fit);fit();
 </script>
