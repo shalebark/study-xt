@@ -3,12 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
-import { X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Feather, Pencil, X } from 'lucide-react';
 import { annotationRect, layoutCorrectionAnnotations, type AnnotationPlacement, type AnnotationRect, type MeasuredAnnotation } from '../lib/correction-layout.ts';
 import { clientDOMRect, editorCoordinateFrame, localDOMRect, type EditorCoordinateFrame } from '../lib/editor-coordinates.ts';
+import { observeInkClick, useAnchoredPanel } from './anchored-panel';
+import { editorBindings } from '../lib/annotation-editor.ts';
+import { setNotebookObjectSelection } from '../lib/notebook-object-selection.ts';
+import { TextSelection } from '@tiptap/pm/state';
 
 export interface AnchoredCorrection {
   id: string;
+  reviewId: string;
   from: number;
   to: number;
   replacement: string;
@@ -58,13 +63,6 @@ function rangeFor(editor: Editor, from: number, to: number): Range | null {
     range.setEnd(end.node, end.offset);
     return range;
   } catch { return null; }
-}
-
-function viewportBounds(): AnnotationRect {
-  const viewport = window.visualViewport;
-  const left = viewport?.offsetLeft ?? 0;
-  const top = viewport?.offsetTop ?? 0;
-  return annotationRect(left + 9, top + 9, Math.max(10, (viewport?.width ?? window.innerWidth) - 18), Math.max(10, (viewport?.height ?? window.innerHeight) - 18));
 }
 
 function occupiedInk(root: HTMLElement, origin: EditorCoordinateFrame, regions: Map<HTMLElement,string>): AnnotationRect[] {
@@ -133,23 +131,69 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
   const anchors = useRef(new Map<string, AnnotationRect>());
   const labelButtons = useRef(new Map<string, HTMLButtonElement>());
   const explanation = useRef<HTMLDivElement>(null);
+  const lastViewed = useRef<string | null>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const autoScroll = useRef<{left:number; top:number} | null>(null);
   const measureContext = useRef<CanvasRenderingContext2D | null>(null);
   const closeExplanation = useCallback(() => {
     if (activeIdRef.current === null) return;
     activeIdRef.current = null;
     setActiveId(null);
   }, []);
-  const showExplanation = useCallback((id: string, toggle = false) => {
+  const showExplanation = useCallback((id: string, toggle = false, keyboard = false) => {
+    if (!editor || editor.isDestroyed || editor.view.composing) return;
     if (toggle && activeIdRef.current === id) { closeExplanation(); return; }
     const button = labelButtons.current.get(id);
     const anchor = anchors.current.get(id), localHost = hostRef.current;
-    if (button) setPopoverAnchor(rectFromDOM(button.getBoundingClientRect()));
-    else if (anchor && localHost) {
-      setPopoverAnchor(clientDOMRect(anchor, editorCoordinateFrame(localHost)));
-    } else return;
+    const point = anchor && localHost ? clientDOMRect(anchor, editorCoordinateFrame(localHost)) :
+      button ? rectFromDOM(button.getBoundingClientRect()) : null;
+    if (!point) return;
+    if (!activeIdRef.current) returnFocus.current = document.activeElement as HTMLElement;
+    editor.view.dom.dispatchEvent(new Event('notebook:hide-formatting'));
+    const scroller = editor.view.dom.closest<HTMLElement>('.writing-scroll');
+    if (scroller) {
+      const viewport = scroller.getBoundingClientRect();
+      const bottom = Math.min(viewport.bottom, window.visualViewport?.height ?? innerHeight);
+      const phone = matchMedia('(max-width:719px)').matches;
+      const {scrollTop, scrollLeft} = scroller;
+      if (point.top < viewport.top + 55 || point.bottom > bottom - (phone ? 295 : 80)) {
+        scroller.scrollTop += point.top - viewport.top - (bottom - viewport.top) * (phone ? .32 : .4);
+      }
+      if (point.left < viewport.left + 12 || point.left > viewport.right - 36) {
+        scroller.scrollLeft += point.left - viewport.left - viewport.width * .3;
+      }
+      // A queued scroll notification may also be from focusing the trigger.
+      autoScroll.current = {left:scroller.scrollLeft,top:scroller.scrollTop};
+      setPopoverAnchor(annotationRect(point.left + scrollLeft - scroller.scrollLeft,
+        point.top + scrollTop - scroller.scrollTop, point.width, point.height));
+    } else setPopoverAnchor(point);
+    lastViewed.current = id;
     activeIdRef.current = id;
     setActiveId(id);
-  }, [closeExplanation]);
+    if (keyboard) requestAnimationFrame(() => explanation.current?.focus({preventScroll:true}));
+  }, [closeExplanation, editor]);
+
+  const move = useCallback((delta:number) => {
+    const list = correctionsRef.current;
+    if (!list.length) return;
+    const index = list.findIndex(item => item.id === lastViewed.current);
+    showExplanation(list[(index + delta + list.length) % list.length].id, false, true);
+  },[showExplanation]);
+
+  useEffect(() => {
+    const visit = () => move(1);
+    window.addEventListener('notebook:next-correction', visit);
+    return () => window.removeEventListener('notebook:next-correction', visit);
+  },[move]);
+
+  const closeAndRestore = useCallback(() => {
+    const button = activeIdRef.current && labelButtons.current.get(activeIdRef.current);
+    closeExplanation();
+    const origin = returnFocus.current;
+    if (origin && origin.isConnected && origin !== document.body) origin.focus({preventScroll:true});
+    else if (button) button.focus({preventScroll:true});
+    else if (editor && !editor.isDestroyed) editor.view.focus();
+  },[closeExplanation,editor]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) { hostRef.current = null; setHost(null); setPopoverHost(null); setPlacements([]); return; }
@@ -200,17 +244,36 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
           :correction.from<region.to&&correction.to>region.from).map(region=>region.id);
         measured.push({ id: correction.id, fragments, fontSize, naturalWidth, lineHeight: LABEL_LINE, heightAtWidth: width => wrappedLineCount(text, width - LABEL_PADDING, context) * LABEL_LINE, regionIds: regionIds.length?regionIds:['document'] });
       }
+      const ink = occupiedInk(dom, origin, regionElements);
+      const next = layoutCorrectionAnnotations(measured, ink, bounds, writing);
+      // Keep the note next to the visual line, even if no replacement label
+      // fits. Another area may overlap but must never move this annotation.
+      for (const item of measured) {
+        const point = nextAnchors.get(item.id)!;
+        let right = point.right;
+        for (const rect of ink) {
+          if (rect.regionId && !item.regionIds?.includes(rect.regionId)) continue;
+          if (rect.top < point.bottom && rect.bottom > point.top) right = Math.max(right, rect.right);
+        }
+        const placed = next.find(label => label.id === item.id);
+        if (placed) right = Math.max(right, placed.rect.right);
+        nextAnchors.set(item.id, annotationRect(point.left,point.top,right - point.left,point.height));
+      }
       anchors.current = nextAnchors;
-      const next = layoutCorrectionAnnotations(measured, occupiedInk(dom, origin, regionElements), bounds, writing);
       setPlacements(previous => placementSignature(previous) === placementSignature(next) ? previous : next);
     };
     const schedule = () => { if (!disposed && !frame.current) frame.current = requestAnimationFrame(measure); };
     const canvasLayout = () => { closeExplanation(); schedule(); };
     scheduleRef.current = schedule;
     const transaction = ({ transaction }: { transaction: { docChanged: boolean } }) => { if (transaction.docChanged) { closeExplanation(); schedule(); } };
-    const openFromWriting = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-correction-id]') : null;
-      if (target && correctionsRef.current.some(item => item.id === target.dataset.correctionId)) showExplanation(target.dataset.correctionId!);
+    const openFromWriting = (element: Element, event: MouseEvent) => {
+      if (editor.view.composing) return;
+      const check = element.closest<HTMLElement>('button.review-selection-check');
+      const target = element.closest<HTMLElement>('[data-correction-id]');
+      if (!check && !target) return;
+      const item = correctionsRef.current.find(item => check ? item.reviewId === check.dataset.reviewId :
+        editor.state.selection.empty && item.id === target?.dataset.correctionId);
+      if (item) showExplanation(item.id, !!check, event.detail === 0);
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(dom);
@@ -218,7 +281,7 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
     const zoom = zoomHost ? new MutationObserver(() => { closeExplanation(); schedule(); }) : null;
     if (zoomHost) zoom?.observe(zoomHost, { attributes: true, attributeFilter: ['data-canvas-zoom'] });
     editor.on('transaction', transaction);
-    dom.addEventListener('click', openFromWriting);
+    const stopInkClick = observeInkClick(dom,openFromWriting);
     window.addEventListener('resize', schedule);
     window.addEventListener('notebook:canvas-layout', canvasLayout);
     document.fonts?.addEventListener('loadingdone', schedule);
@@ -231,7 +294,7 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
       resize.disconnect();
       zoom?.disconnect();
       editor.off('transaction', transaction);
-      dom.removeEventListener('click', openFromWriting);
+      stopInkClick();
       window.removeEventListener('resize', schedule);
       window.removeEventListener('notebook:canvas-layout', canvasLayout);
       document.fonts?.removeEventListener('loadingdone', schedule);
@@ -242,47 +305,96 @@ export default function CorrectionOverlay({ editor, corrections }: CorrectionOve
   useEffect(() => { if (activeId && !corrections.some(item => item.id === activeId)) closeExplanation(); }, [corrections, activeId, closeExplanation]);
   useEffect(() => {
     if (!activeId) return;
-    const outside = (event: PointerEvent) => { if (event.target instanceof Element && !event.target.closest('[data-correction-overlay]') && !event.target.closest('[data-correction-id]')) closeExplanation(); };
-    const keyboard = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) { event.preventDefault(); event.stopPropagation(); closeExplanation(); labelButtons.current.get(activeId)?.focus(); } };
+    const outside = (event: PointerEvent) => { if (event.target instanceof Element && !event.target.closest('[data-correction-overlay],.review-selection-check')) closeExplanation(); };
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || editor?.view.composing) return;
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
+        event.preventDefault(); event.stopPropagation(); closeAndRestore();
+      }
+    };
     const scroll = (event: Event) => {
       const target = event.target;
       if (target instanceof Element && !target.contains(editor?.view.dom ?? null)) return;
+      if (target instanceof HTMLElement && autoScroll.current) {
+        const {left,top} = autoScroll.current;
+        autoScroll.current=null;
+        if (target.scrollLeft===left && target.scrollTop===top) return;
+      }
       closeExplanation();
     };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', keyboard, true);
     document.addEventListener('scroll', scroll, true);
     window.addEventListener('resize', closeExplanation);
-    window.visualViewport?.addEventListener('scroll', closeExplanation);
-    window.visualViewport?.addEventListener('resize', closeExplanation);
     return () => {
       document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keyboard, true);
       document.removeEventListener('scroll', scroll, true); window.removeEventListener('resize', closeExplanation);
-      window.visualViewport?.removeEventListener('scroll', closeExplanation); window.visualViewport?.removeEventListener('resize', closeExplanation);
     };
-  }, [activeId, editor, closeExplanation]);
+  }, [activeId, editor, closeExplanation, closeAndRestore]);
+
+  const active = corrections.find(item => item.id === activeId);
+  useAnchoredPanel(explanation, active && popoverAnchor, true);
+
+  function editInPlace() {
+    if (!editor || editor.isDestroyed || !editor.isEditable || editor.view.composing || !active) return;
+    // Re-read opaque bindings at activation. Never search by quote or trust
+    // positions remembered when the note first opened.
+    const {state,view} = editor;
+    const binding = editorBindings(state.doc).find(item => item.type !== 'reviewAnchor' &&
+      `${item.reviewId}_${item.correctionId}` === active.id);
+    closeExplanation();
+    if (!binding) return;
+    const end = binding.type === 'correctionPoint' ? binding.from : binding.to;
+    const tr = setNotebookObjectSelection(state.tr,null).setSelection(TextSelection.create(state.doc,binding.from,end));
+    view.dispatch(tr.scrollIntoView());
+    view.focus();
+  }
 
   if (!host) return null;
-  const active = corrections.find(item => item.id === activeId);
-  const activeAnchor = popoverAnchor;
-  const bounds = viewportBounds();
-  const popoverWidth = Math.min(290, bounds.width);
-  const popoverLeft = activeAnchor ? Math.max(bounds.left, Math.min(activeAnchor.left, bounds.right - popoverWidth)) : 0;
-  const popoverTop = activeAnchor ? Math.max(bounds.top, Math.min(activeAnchor.bottom + 8, bounds.bottom - 150)) : 0;
   return <>{createPortal(<div className="correction-overlay" data-correction-overlay="true">
     <svg className="correction-leaders" aria-hidden="true">{placements.filter(item => item.leader.length).map(item => <polyline key={item.id} points={item.leader.map(point => `${point.x},${point.y}`).join(' ')} />)}</svg>
     {placements.map(item => {
       const correction = corrections.find(candidate => candidate.id === item.id);
       if (!correction) return null;
-      const text = correction.replacement || 'delete';
-      return <button key={item.id} ref={button => { if (button) labelButtons.current.set(item.id, button); else labelButtons.current.delete(item.id); }} type="button" className={`correction-handwriting ${item.placement === 'above' ? 'is-above' : 'is-beside'} ${item.compact ? 'is-compact' : ''}`} style={{ left: item.rect.left, top: item.rect.top, width: item.rect.width, height: item.rect.height }} aria-expanded={activeId === item.id} aria-controls={activeId === item.id ? 'correction-explanation' : undefined} aria-label={`Teacher correction: ${text}. ${correction.explanation}`} title={correction.explanation} onMouseDown={event => event.preventDefault()} onClick={() => showExplanation(item.id, true)}>{item.compact ? '…' : text}</button>;
+      const text = correction.replacement || 'Delete this text';
+      const description = correction.quote ? `${correction.quote} → ${text}` : `Insert ${text}`;
+      return <button key={item.id}
+        ref={button => { if (button) labelButtons.current.set(item.id,button); else labelButtons.current.delete(item.id); }}
+        type="button" className={`correction-handwriting is-${item.placement === 'above' ? 'above' : 'beside'}${item.compact ? ' is-compact' : ''}`}
+        style={{left:item.rect.left,top:item.rect.top,width:item.rect.width,height:item.rect.height}}
+        aria-expanded={activeId===item.id} aria-controls={activeId===item.id ? 'correction-explanation' : undefined}
+        aria-label={`Teacher correction. ${description}. ${correction.explanation}`}
+        onMouseDown={event => event.preventDefault()} onClick={event => showExplanation(item.id,true,event.detail===0)}>
+        {item.compact ? '…' : correction.replacement || 'delete'}
+      </button>;
     })}
   </div>, host)}
-    {active && activeAnchor && popoverHost && createPortal(<div className="correction-popover-layer" data-correction-overlay="true"><div ref={explanation} className="correction-explanation" id="correction-explanation" role="dialog" aria-label="Teacher explanation" style={{ left: popoverLeft, top: popoverTop, width: popoverWidth, maxHeight: bounds.bottom - popoverTop }}>
-      <button className="correction-explanation-close" type="button" aria-label="Close teacher explanation" onClick={() => { closeExplanation(); labelButtons.current.get(active.id)?.focus(); }}><X size={14} /></button>
-      {active.category && <span className="correction-category">{active.category}</span>}
-      <p className="correction-explanation-replacement">{active.replacement || 'Delete this text'}</p>
-      <p>{active.explanation}</p>
-    </div></div>, popoverHost)}
+    {active && popoverAnchor && popoverHost && createPortal(<div className="correction-popover-layer" data-correction-overlay="true">
+      <div ref={explanation} className="correction-explanation" id="correction-explanation"
+        role="dialog" aria-label="Teacher’s note" tabIndex={-1} aria-describedby="teacher-explanation-content">
+        <div className="review-heading">
+          <Feather size={18}/><strong>Teacher’s note</strong>
+          {corrections.length > 1 && <div className="review-navigation">
+            <button type="button" aria-label="Previous correction" onClick={() => move(-1)}><ChevronLeft size={16}/></button>
+            <span aria-live="polite">{corrections.indexOf(active)+1} of {corrections.length}</span>
+            <button type="button" aria-label="Next correction" onClick={() => move(1)}><ChevronRight size={16}/></button>
+          </div>}
+          <button type="button" aria-label="Close teacher explanation" onClick={closeAndRestore}><X size={16}/></button>
+        </div>
+        <div id="teacher-explanation-content">
+          <p className="correction-explanation-replacement">
+            {active.quote && <><span>{active.quote}</span> → </>}
+            {active.replacement || 'Delete this text'}
+          </p>
+          <p>{active.explanation}</p>
+        </div>
+        <div className="review-actions">
+          {editor?.isEditable && <button type="button" className="edit-passage" onClick={editInPlace}><Pencil size={15}/>
+            <span>{active.quote ? active.quote.length <= 10 ? <>Edit <b>{active.quote}</b> in my sentence</> : 'Edit this passage' : 'Write here'}</span>
+          </button>}
+          {active.category && <span className="correction-category">{active.category}</span>}
+        </div>
+      </div>
+    </div>, popoverHost)}
   </>;
 }

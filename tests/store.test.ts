@@ -190,6 +190,10 @@ test('conflicting devices retain remote writing and one durable local copy', asy
   assert.equal(preserved.reviews[0].snapshotText, 'この端末の文章。');
   assert.equal(storage.pages.size, 2);
   assert.match(engine.getSnapshot().message!, /local copy/);
+  assert.equal(engine.getSnapshot().conflictPageId, preserved.id);
+  engine.dismissConflict();
+  assert.equal(engine.getSnapshot().conflictPageId, null);
+  assert.equal(documentText(engine.getPage(preserved.id)!.content), 'この端末の文章。');
 });
 
 test('lost save and review responses retry idempotently without conflict copies or duplicate reviews', async () => {
@@ -406,4 +410,87 @@ test('conflict copies and moved review snapshots cannot retain opaque references
   assert.equal(annotationMetadata(conflict.reviews[0].snapshot),null);
   assert.deepEqual(conflict.reviews[0].target,{start:6,end:9,quote:'cat'});
   assert.equal(documentText(server.pages.get(page.id)!.content),'Remote writing.');
+});
+
+test('only committed review jobs appear as queued, including during a second click', async () => {
+  const page = existingPage();
+  const { engine, storage, setOnline } = setup([page]);
+  await engine.initialize();
+  setOnline(false);
+  const persist = storage.putReview.bind(storage);
+  let release!: () => void;
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  let writes = 0;
+  storage.putReview = async (user, job) => {
+    writes++;
+    await barrier;
+    await persist(user, job);
+  };
+  const marking = engine.mark(page.id);
+  assert.equal(engine.getSnapshot().status, 'saving');
+  assert.deepEqual(engine.getSnapshot().pendingReviews, []);
+  await engine.mark(page.id);
+  assert.equal(writes, 1);
+  release();
+  await marking;
+  assert.deepEqual(engine.getSnapshot().pendingReviews, [page.id]);
+  assert.equal(engine.getSnapshot().status, 'offline');
+});
+
+test('a failed local review write never reaches the server and allows retry', async () => {
+  const page = existingPage();
+  const { engine, storage, server } = setup([page]);
+  await engine.initialize();
+  const persist = storage.putReview.bind(storage);
+  storage.putReview = async () => { throw new Error('No space'); };
+  await assert.rejects(engine.mark(page.id), /No space/);
+  assert.equal(engine.getSnapshot().status, 'error');
+  assert.deepEqual(engine.getSnapshot().pendingReviews, []);
+  await engine.sync();
+  assert.equal(server.pages.get(page.id)!.reviews.length, 0);
+  storage.putReview = persist;
+  await engine.mark(page.id);
+  assert.equal(server.pages.get(page.id)!.reviews.length, 1);
+});
+
+test('a passage still saving locally during a conflict follows the local copy, including a maximum-length title', async () => {
+  const page = existingPage();
+  const { engine, storage, server } = setup([page]);
+  await engine.initialize();
+  const title = '🚃'.repeat(250);
+  await engine.update(page.id, { title, content: textDocument('電車の窓。') });
+  let saving!: () => void, finishSave!: () => void, finishReview!: () => void;
+  const started = new Promise<void>(resolve => { saving = resolve; });
+  const held = new Promise<void>(resolve => { finishSave = resolve; });
+  const review = new Promise<void>(resolve => { finishReview = resolve; });
+  server.holdSave = async () => { saving(); await held; };
+  const sync = engine.sync();
+  await started;
+  const persist = storage.putReview.bind(storage);
+  storage.putReview = async (user, job) => { await review; await persist(user, job); };
+  const marking = engine.mark(page.id, { start: 0, end: 2, quote: '電車' });
+  server.pages.set(page.id, { ...page, revision: 2 });
+  finishSave();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(engine.getSnapshot().conflictPageId, null);
+  finishReview();
+  await Promise.all([sync, marking]);
+  const preserved = engine.getPage(engine.getSnapshot().conflictPageId!)!;
+  assert.equal(preserved.reviews[0].target!.quote, '電車');
+  assert.equal(server.pages.get(page.id)!.reviews.length, 0);
+  assert.ok(preserved.title.length <= 500);
+  assert.match(preserved.title, /^(🚃)+ · local copy$/u);
+});
+
+test('offline retry cannot dismiss or turn a failed local write into a saved state', async () => {
+  const page = existingPage();
+  const { engine, storage, setOnline } = setup([page]);
+  await engine.initialize();
+  setOnline(false);
+  storage.putPage = async () => { throw new Error('Quota exceeded'); };
+  await assert.rejects(engine.update(page.id, { title: 'Draft' }), /Quota/);
+  engine.dismissConflict();
+  await engine.sync();
+  assert.equal(engine.getSnapshot().status, 'error');
+  assert.match(engine.getSnapshot().message!, /could not save/);
 });

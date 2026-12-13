@@ -4,13 +4,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import type { Editor } from '@tiptap/react';
 import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history';
 import { TextSelection, type Transaction } from '@tiptap/pm/state';
-import { Hand, MousePointer2, Type, Square, Minus, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
+import NotebookTools, { type NotebookTool } from './notebook-tools';
+import { isNotebookTap, notebookDragIntent, type NotebookContact, type NotebookDrag } from '../lib/notebook-touch.ts';
 import { canvasMetadata, ROW_HEIGHT, MAX_CANVAS_ROWS, MAX_CANVAS_REGIONS, MAX_CANVAS_RECTANGLES, type CanvasRectangle, type CanvasRegionAttributes } from '../lib/canvas.ts';
 import { notebookToolShortcut } from '../lib/notebook-shortcuts.ts';
 import { measureNotebookRegions, hitNotebookRegion, nearestNotebookLine, blankNotebookLine, positionAtNotebookPoint, wordRangeAtNotebookPoint, marqueeNotebookRegions, type NotebookRegion } from '../lib/notebook-regions.ts';
 import { getNotebookObjectSelection, mapNotebookObjectSelection, notebookObjectSelectionKey, notebookObjectSelectionPlugin, setNotebookObjectSelection, type NotebookObjectSelection } from '../lib/notebook-object-selection.ts';
 import { notebookEmptyRegionCleanupKey, pruneEmptyNotebookRegions } from '../lib/notebook-empty-regions.ts';
-import { clampNotebookZoom, overviewDragScrollDelta, paperXToStoredX, storedXToPaperX, notebookOverviewGeometry } from '../lib/notebook-navigation.ts';
+import { clampNotebookZoom, paperXToStoredX, storedXToPaperX } from '../lib/notebook-navigation.ts';
 import type { DocNode, Page } from '../lib/model.ts';
 import { clipboardContents } from '../lib/clipboard.ts';
 import { selectionDocumentRange } from '../lib/editor-formatting.ts';
@@ -18,19 +19,47 @@ import { pencilStroke } from '../lib/pencil-strokes.ts';
 import './notebook-surface.css';
 
 type Point = { x:number; y:number };
-type Tool = 'cursor'|'text'|'hand'|'rectangle';
+type TextAnchor = { pos:number; y:number };
 type FloatingWriting = CanvasRegionAttributes & {pos:number;height:number;inkWidth:number};
 type Geometry = { height:number; bodyX:number; bodyY:number; bodyWidth:number; bodyHeight:number; lines:{x:number;y:number;width:number}[] };
 type Gesture = { pointer:number; kind:'pan'|'place'|'draw'|'move'|'resize'|'select-writing'|'select-paper'|'text-selection'; client:Point; start:Point; scroll:Point; shape?:CanvasRectangle; writings?:FloatingWriting[]; regions?:NotebookRegion[]; region?:NotebookRegion; anchor?:number; moved:boolean };
 const clamp = (n:number,min:number,max:number) => Math.max(min,Math.min(max,n));
-const INSET = 16;
+// The outer frame owns all four insets. The scroll origin is the sheet origin.
+const INSET = 0;
+
+function contact(event:React.PointerEvent<HTMLDivElement>):NotebookContact {
+  const {pointerId,clientX,clientY,timeStamp,currentTarget:{scrollTop,scrollLeft}}=event;
+  return {pointerId,clientX,clientY,timeStamp,scrollTop,scrollLeft};
+}
+
+/** Capture the logical reading position before wrapping changes. Prefer the
+ * insertion point. With no visible caret, follow the top visible visual row. */
+function readingAnchor(editor:Editor, viewport:HTMLDivElement):TextAnchor|null {
+  if(viewport.scrollTop===0&&!editor.isFocused)return null;
+  const bounds=viewport.getBoundingClientRect();
+  const pos=editor.state.selection.head;
+  const caret=editor.view.coordsAtPos(pos);
+  if(caret.top>=bounds.top && caret.top<bounds.bottom) {
+    return {pos,y:caret.top-bounds.top};
+  }
+  if(!viewport.scrollTop)return null;
+  const flow=editor.view.dom.querySelector('.notebook-flow')?.getBoundingClientRect();
+  if(!flow)return null;
+  const left=clamp(flow.left+1,bounds.left+1,bounds.right-1);
+  const first=editor.view.posAtCoords({left,top:bounds.top+2});
+  if(!first)return null;
+  const y=editor.view.coordsAtPos(first.pos).top-bounds.top;
+  return Math.abs(y)<ROW_HEIGHT*2 ? {pos:first.pos,y} : null;
+}
 
 export default function NotebookSurface({editor,readOnly,pageId,page,children}:{editor:Editor|null;readOnly:boolean;pageId:string;page:Page;children:ReactNode}) {
   const viewport = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture|null>(null);
-  const overviewGesture = useRef<{pointer:number;client:Point;scroll:Point;scale:Point;zoom:number}|null>(null);
-  const [tool,setTool] = useState<Tool>('cursor');
+  const tap=useRef<NotebookContact|null>(null);
+  const handledTap=useRef(false);
+  const [armed,setArmed]=useState<NotebookDrag|null>(null);
+  const [tool,setTool] = useState<NotebookTool>('cursor');
   const [spaceHeld,setSpaceHeld] = useState(false);
   const effectiveTool=spaceHeld?'hand':tool;
   const [zoom,setZoom] = useState(1);
@@ -52,6 +81,11 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
   const zoomRef = useRef(zoom); zoomRef.current=zoom;
   const camera = useRef({zoom:1,left:0,top:0});
   const pendingZoom = useRef<{x:number;y:number}|null>(null);
+  const pendingResize=useRef<{anchor:TextAnchor|null;center:number;atTop:boolean}|null>(null);
+  const lastWidth=useRef(0);
+  // A newly wrapped row can start at a different character. Reuse the exact
+  // reading position on a return trip unless the reader has moved or edited.
+  const retained=useRef<{doc:Editor['state']['doc'];head:number;anchor:TextAnchor}|null>(null);
   const paperWidth = Math.min(2000,Math.max(280,view.width-INSET*2));
   const paperLeft = Math.max(INSET,(view.width-paperWidth*zoom)/2);
   const shapeBottom = Math.max(0,...rectangles.map(shape => geometry.bodyY+(shape.row+shape.heightRows)*ROW_HEIGHT+140));
@@ -60,12 +94,25 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
   const syncView = useCallback(() => {
     const el=viewport.current;
     if(!el)return;
-    setView(previous => {
-      const next={left:el.scrollLeft,top:el.scrollTop,width:el.clientWidth,height:el.clientHeight};
-      return Object.keys(next).every(key=>next[key as keyof typeof next]===previous[key as keyof typeof previous])?previous:next;
-    });
-    camera.current={zoom:zoomRef.current,left:el.scrollLeft,top:el.scrollTop};
-  },[]);
+    const next={left:el.scrollLeft,top:el.scrollTop,width:el.clientWidth,height:el.clientHeight};
+    if(!next.width||!next.height)return;
+    if(!pendingResize.current&&(next.top!==camera.current.top || next.left!==camera.current.left || zoomRef.current!==camera.current.zoom))retained.current=null;
+    if(lastWidth.current!==next.width){
+      if(editor&&!editor.isDestroyed&&(editor.view.composing||gesture.current))return;
+      if(lastWidth.current && editor&&!editor.isDestroyed && !pendingResize.current){
+        const last=retained.current;
+        pendingResize.current={
+          anchor:last && last.doc===editor.state.doc && last.head===editor.state.selection.head
+            ? last.anchor : readingAnchor(editor,el),
+          atTop:camera.current.top===0&&!editor.isFocused,
+          center:(el.scrollLeft+lastWidth.current/2)/lastWidth.current,
+        };
+      }
+      lastWidth.current=next.width;
+    }
+    setView(previous=>previous.left===next.left&&previous.top===next.top&&previous.width===next.width&&previous.height===next.height?previous:next);
+    camera.current={zoom:zoomRef.current,left:next.left,top:next.top};
+  },[editor]);
 
   useEffect(() => {
     const el=viewport.current;
@@ -73,8 +120,13 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     let frame=0;
     const update=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(syncView);};
     el.addEventListener('scroll',update,{passive:true});
-    const observer=new ResizeObserver(update);observer.observe(el);update();
-    return()=>{el.removeEventListener('scroll',update);observer.disconnect();cancelAnimationFrame(frame);};
+    el.addEventListener('compositionend',update);
+    const observer=new ResizeObserver(syncView);observer.observe(el);update();
+    return()=>{
+      el.removeEventListener('scroll',update);
+      el.removeEventListener('compositionend',update);
+      observer.disconnect();cancelAnimationFrame(frame);
+    };
   },[syncView]);
 
   useEffect(() => {
@@ -86,7 +138,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     const save=()=>{try{localStorage.setItem(`study-xt:notebook-view:${pageId}`,JSON.stringify(camera.current));}catch{}};
     window.addEventListener('pagehide',save);
     return()=>{save();window.removeEventListener('pagehide',save);};
-  },[pageId,syncView]);
+  },[pageId]);
 
   const measure = useCallback(() => {
     if(!editor||editor.isDestroyed||!world.current)return;
@@ -188,9 +240,9 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
 
   useLayoutEffect(()=>{window.dispatchEvent(new Event('notebook:canvas-layout'));},[writingPreview]);
 
-  function switchTool(next:Tool){
-    if(readOnly&&next==='text')return;
-    setTool(next);setSelected(null);selectObjects(null);
+  function switchTool(next:NotebookTool){
+    if((readOnly&&(next==='text'||next==='rectangle'))||gesture.current||editor?.view.composing)return;
+    setArmed(null);setTool(next);setSelected(null);selectObjects(null);
     if(editor&&!editor.isDestroyed&&!editor.view.composing)editor.view.dom.blur();
     viewport.current?.focus({preventScroll:true});
   }
@@ -219,16 +271,35 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
   useLayoutEffect(()=>{
     const target=pendingZoom.current,el=viewport.current;
     if(target&&el){pendingZoom.current=null;el.scrollLeft=Math.max(0,paperLeft+target.x*zoom-el.clientWidth/2);el.scrollTop=Math.max(0,INSET+target.y*zoom-el.clientHeight/2);}
+    if(el&&pendingResize.current&&editor&&!editor.isDestroyed){
+      const {anchor,center,atTop}=pendingResize.current;
+      if(!target){
+        if(zoom>1)el.scrollLeft=center*el.clientWidth-el.clientWidth/2;
+        if(atTop)el.scrollTop=0;
+        else if(anchor&&anchor.pos<=editor.state.doc.content.size){
+          const point=editor.view.coordsAtPos(anchor.pos);
+          const bounds=el.getBoundingClientRect();
+          el.scrollTop+=point.top-bounds.top-anchor.y;
+          if(zoom>1&&editor.isFocused)el.scrollLeft+=point.left-clamp(point.left,bounds.left+20,bounds.right-20);
+        }
+      }
+      // Region widths are projected from the measured body on the next render.
+      if(geometry.bodyWidth===editor.view.dom.offsetWidth){
+        pendingResize.current=null;
+        retained.current=!atTop&&anchor ? {doc:editor.state.doc,head:editor.state.selection.head,anchor} : null;
+        camera.current={zoom,left:el.scrollLeft,top:el.scrollTop};
+      }
+    }
     syncView();measure();window.dispatchEvent(new Event('notebook:canvas-layout'));
-  },[zoom,paperWidth,paperLeft,measure,syncView]);
+  },[zoom,paperWidth,paperLeft,view.width,geometry.bodyWidth,measure,syncView,editor]);
 
   const changeZoom = useCallback((value:number)=>{
     const el=viewport.current,root=world.current;
-    if(!el||!root)return;
+    if(!el||!root||gesture.current||editor?.view.composing||clampNotebookZoom(value)===zoomRef.current)return;
     const vr=el.getBoundingClientRect(),wr=root.getBoundingClientRect();
     pendingZoom.current={x:(vr.left+el.clientWidth/2-wr.left)/zoomRef.current,y:(vr.top+el.clientHeight/2-wr.top)/zoomRef.current};
     setZoom(clampNotebookZoom(value));
-  },[]);
+  },[editor]);
 
   useEffect(()=>{
     const el=viewport.current;if(!el)return;
@@ -307,7 +378,8 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     editor.view.dispatch(closeHistory(editor.state.tr).setDocAttribute('canvas',{...existing,rectangles:shapes}));
   }
   function begin(event:React.PointerEvent,kind:Gesture['kind'],shape?:CanvasRectangle,region?:NotebookRegion,regions?:NotebookRegion[]){
-    if(!editor||editor.isDestroyed||editor.view.composing||event.button!==0&&event.button!==1)return;
+    if(!editor||editor.isDestroyed||editor.view.composing||gesture.current||event.button!==0&&event.button!==1)return;
+    if(event.pointerType==='touch'&&!event.isPrimary)return;
     event.preventDefault();event.stopPropagation();editor.view.dom.blur();
     const el=viewport.current!,client={x:event.clientX,y:event.clientY};
     if(region&&objectSelectionRef.current&&!objectSelectionRef.current.regionIds.includes(region.id))selectObjects(null);
@@ -321,15 +393,75 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     if(shape)setSelected(shape.id);
     if(region)setSelected(region.id);
   }
+  function shapeAt(at:Point, tolerance:number) {
+    return [...rectangles].reverse().find(shape=>{
+      const x=storedXToPaperX(shape.x,geometry.bodyWidth),width=storedXToPaperX(shape.width,geometry.bodyWidth),y=shape.row*ROW_HEIGHT,height=shape.heightRows*ROW_HEIGHT;
+      return at.x>=x-tolerance&&at.x<=x+width+tolerance&&at.y>=y-tolerance&&at.y<=y+height+tolerance&&Math.min(Math.abs(at.x-x),Math.abs(at.x-x-width),Math.abs(at.y-y),Math.abs(at.y-y-height))<=tolerance;
+    });
+  }
+  function finishTap(event:React.PointerEvent<HTMLDivElement>){
+    const start=tap.current;
+    tap.current=null;
+    if(!start||!isNotebookTap(start,contact(event))||!editor||editor.isDestroyed||editor.view.composing||readOnly)return;
+    const at=point({x:start.clientX,y:start.clientY});
+    const shape=effectiveTool==='cursor' && shapeAt(at,10/zoom);
+    const regions=measureNotebookRegions(editor);
+    const ink=hitNotebookRegion(regions,start.clientX,start.clientY);
+    if(objectSelectionRef.current)selectObjects(null);
+    setSelected(null);
+    // Native touch selection on real ink retains the browser's handles.
+    if(!shape&&ink&&(event.target as Element).closest('.notebook-flow,.canvas-region')===ink.region.element)return;
+    handledTap.current=true;
+    if(shape){setSelected(shape.id);viewport.current?.focus({preventScroll:true});}
+    else if(ink)focusWriting(positionAtNotebookPoint(editor,ink.region,ink.row,start.clientX));
+    else if(effectiveTool==='text')addWriting(at);
+    else focusPaperLine(regions,start.clientX,start.clientY);
+  }
+  function cancelGesture(){
+    const g=gesture.current;
+    gesture.current=null;tap.current=null;
+    if(g?.region||g?.shape)setSelected(null);
+    if(g&&viewport.current?.hasPointerCapture(g.pointer))viewport.current.releasePointerCapture(g.pointer);
+    showPreview(null);showWritingPreview();setMarquee(null);setPanning(false);setArmed(null);
+    queueEmptyCleanup.current();
+    syncView();
+  }
+  useEffect(()=>{
+    const cancelOnSecondTouch=(event:PointerEvent)=>{
+      if(event.pointerType==='touch'&&!event.isPrimary&&(tap.current||gesture.current||armed))cancelGesture();
+    };
+    document.addEventListener('pointerdown',cancelOnSecondTouch,true);
+    return()=>document.removeEventListener('pointerdown',cancelOnSecondTouch,true);
+  },[armed,syncView]);
+
   function down(event:React.PointerEvent<HTMLDivElement>){
     // React portal events still follow the editor's logical ancestry.
     if(!editor||!viewport.current?.contains(event.target as Node))return;
-    if(editor.isDestroyed||editor.view.composing)return;
+    if(editor.isDestroyed||editor.view.composing||gesture.current||(event.pointerType==='touch'&&!event.isPrimary))return;
+    tap.current=null;handledTap.current=false;
     if(event.button===1||effectiveTool==='hand'){begin(event,'pan');return;}
     if((event.target as HTMLElement).closest('.notebook-shape-handle,button,input,a,textarea,select,[contenteditable="false"]'))return;
     if(event.button!==0)return;
     const at=point({x:event.clientX,y:event.clientY});
     const inside=at.x>=0&&at.x<=geometry.bodyWidth&&at.y>=0&&at.y<=geometry.bodyHeight;
+    const modified=event.shiftKey||event.ctrlKey||event.metaKey||event.altKey;
+    if(armed&&!readOnly&&!modified){
+      const regions=measureNotebookRegions(editor);
+      const ink=inside&&hitNotebookRegion(regions,event.clientX,event.clientY);
+      const shape=inside&&shapeAt(at,10/zoom);
+      const intent=notebookDragIntent(armed,shape?'shape':ink?'writing':'blank');
+      if(intent==='select-paper'){selectObjects(null);setSelected(null);begin(event,intent,undefined,undefined,regions);}
+      else if(intent==='move'&&shape){selectObjects(null);begin(event,intent,shape);}
+      else if(intent==='select-writing'&&ink)begin(event,intent,undefined,ink.region,regions);
+      else {event.preventDefault();event.stopPropagation();setArmed(null);}
+      return;
+    }
+    if(event.pointerType==='touch'&&(effectiveTool==='cursor'||effectiveTool==='text')){
+      // Defer hit-testing until a tap completes. Scrolling never captures,
+      // blurs or moves writing. The browser owns long press and text handles.
+      if(inside&&!readOnly&&!modified)tap.current=contact(event);
+      return;
+    }
     if(!inside){
       if((effectiveTool==='cursor'||effectiveTool==='text')&&!readOnly&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
         selectObjects(null);setSelected(null);
@@ -362,16 +494,13 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
       return;
     }
     if(readOnly||event.shiftKey||event.ctrlKey||event.metaKey||event.altKey)return;
-    const tolerance=5/zoom;
-    const hit=[...rectangles].reverse().find(shape=>{
-      const x=storedXToPaperX(shape.x,geometry.bodyWidth),width=storedXToPaperX(shape.width,geometry.bodyWidth),y=shape.row*ROW_HEIGHT,height=shape.heightRows*ROW_HEIGHT;
-      return at.x>=x-tolerance&&at.x<=x+width+tolerance&&at.y>=y-tolerance&&at.y<=y+height+tolerance&&Math.min(Math.abs(at.x-x),Math.abs(at.x-x-width),Math.abs(at.y-y),Math.abs(at.y-y-height))<=tolerance;
-    });
+    const hit=shapeAt(at,5/zoom);
     if(hit){selectObjects(null);begin(event,'move',hit);return;}
     if(ink)begin(event,'select-writing',undefined,ink.region,regions);
     else {selectObjects(null);setSelected(null);begin(event,'select-paper',undefined,undefined,regions);}
   }
   function move(event:React.PointerEvent<HTMLDivElement>){
+    if(tap.current?.pointerId===event.pointerId&&!isNotebookTap(tap.current,contact(event)))tap.current=null;
     if(!editor||editor.isDestroyed)return;
     const g=gesture.current;
     if(!g)return;
@@ -399,19 +528,24 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     }
   }
   function finish(event:React.PointerEvent<HTMLDivElement>,cancel=false){
+    if(tap.current?.pointerId===event.pointerId){
+      if(cancel)tap.current=null;else finishTap(event);
+      return;
+    }
     const g=gesture.current;if(!g||g.pointer!==event.pointerId)return;
-    gesture.current=null;setPanning(false);
+    if(cancel||editor?.view.composing||(armed&&!g.moved)){cancelGesture();return;}
+    gesture.current=null;setPanning(false);setArmed(null);
     if(viewport.current?.hasPointerCapture(event.pointerId))viewport.current.releasePointerCapture(event.pointerId);
     const next=previewRef.current;
-    if(!cancel&&g.kind==='place'&&!g.moved)addWriting(g.start);
-    if(!cancel&&g.kind==='select-writing'){
+    if(g.kind==='place'&&!g.moved)addWriting(g.start);
+    if(g.kind==='select-writing'){
       if(g.moved&&writingPreviewRef.current.length)commitWriting(writingPreviewRef.current);
       else if(!g.moved&&g.region){
         const line=hitNotebookRegion([g.region],g.client.x,g.client.y)??nearestNotebookLine([g.region],g.client.x,g.client.y);
         if(line)focusWriting(positionAtNotebookPoint(editor!,g.region,line.row,g.client.x));
       }
     }
-    if(!cancel&&(g.kind==='select-paper'||g.kind==='place'&&g.moved)&&editor){
+    if((g.kind==='select-paper'||g.kind==='place'&&g.moved)&&editor){
       if(g.moved){
         const box={left:Math.min(g.client.x,event.clientX),top:Math.min(g.client.y,event.clientY),right:Math.max(g.client.x,event.clientX),bottom:Math.max(g.client.y,event.clientY)};
         const selection=marqueeNotebookRegions(editor,g.regions??[],box);
@@ -421,14 +555,14 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
         focusPaperLine(g.regions??[],g.client.x,g.client.y);
       }
     }
-    if(!cancel&&g.moved&&next){
+    if(g.moved&&next){
       if(g.kind==='draw'&&rectangles.length<MAX_CANVAS_RECTANGLES){const shape={...next,id:crypto.randomUUID()};writeShapes([...rectangles,shape]);setSelected(shape.id);setTool('cursor');}
       else if(g.kind==='move'||g.kind==='resize')writeShapes(rectangles.map(shape=>shape.id===next.id?next:shape));
     }
     showPreview(null);
     showWritingPreview();setMarquee(null);
-    if(!cancel&&g.kind==='text-selection')showCaretFormatting();
-    queueEmptyCleanup.current();
+    if(g.kind==='text-selection')showCaretFormatting();
+    queueEmptyCleanup.current();syncView();
   }
   function remove(){
     if(!editor||editor.isDestroyed||readOnly)return;
@@ -457,21 +591,17 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
   }
   const worldHeight=Math.max(geometry.height,view.height-INSET*2,shapeBottom,geometry.bodyY+contentExtent+140);
   const floatingCSS=writingPreview.map(region=>`.notebook-app .notebook-workspace .editor-surface ${region.id==='flow'?'.notebook-flow':`.canvas-region[data-canvas-region="${region.id}"]`}{left:${storedXToPaperX(region.x,geometry.bodyWidth)}px!important;top:${region.row*ROW_HEIGHT}px!important;width:${storedXToPaperX(region.width,geometry.bodyWidth)}px!important;--notebook-region-width:${storedXToPaperX(region.width,geometry.bodyWidth)}px!important}`).join('');
-  const visible={x:Math.max(0,(view.left-paperLeft)/zoom),y:Math.max(0,(view.top-INSET)/zoom),width:Math.max(0,(view.left+view.width-paperLeft)/zoom-Math.max(0,(view.left-paperLeft)/zoom)),height:Math.max(0,(view.top+view.height-INSET)/zoom-Math.max(0,(view.top-INSET)/zoom))};
-  const map=notebookOverviewGeometry({width:paperWidth,height:worldHeight},visible,{width:116,height:148},8);
   const shown=rectangles.map(shape=>preview?.id===shape.id?preview:shape);
   if(preview?.id==='draft')shown.push(preview);
 
-  return <div className={`notebook-workspace${panning?' is-panning':''}`} data-tool={effectiveTool} onKeyDown={event=>{
-    if((event.target as HTMLElement).closest('.tiptap,input,textarea,select'))return;
+  return <div className={`notebook-workspace${panning?' is-panning':''}`} data-tool={effectiveTool} data-drag={armed??undefined} onKeyDown={event=>{
+    if(event.nativeEvent.isComposing||event.nativeEvent.keyCode===229||editor?.view.composing||(event.target as HTMLElement).closest('.tiptap,input,textarea,select'))return;
     if(event.key==='Escape'){
-      const g=gesture.current;gesture.current=null;
-      if(g&&viewport.current?.hasPointerCapture(g.pointer))viewport.current.releasePointerCapture(g.pointer);
-      showPreview(null);showWritingPreview();setMarquee(null);setPanning(false);selectObjects(null);setSelected(null);setTool('cursor');
-      queueEmptyCleanup.current();
+      if(gesture.current||armed)event.preventDefault();
+      cancelGesture();selectObjects(null);setSelected(null);setTool('cursor');
     }
     else if((event.key==='Delete'||event.key==='Backspace')&&(selected||objectSelectionRef.current)&&!readOnly){event.preventDefault();remove();}
-    else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)editor?.commands.redo();else editor?.commands.undo();}
+    else if(!readOnly&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)editor?.commands.redo();else editor?.commands.undo();}
   }} onCopy={event=>{
     const selection=objectSelectionRef.current;
     if(!editor||!selection?.ranges.length||(event.target as HTMLElement).closest('.tiptap'))return;
@@ -481,7 +611,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
     event.clipboardData.setData('text/html',copied.map(part=>part.html).join('<br>'));
     event.preventDefault();
   }}>
-    <div className="writing-scroll notebook-viewport" ref={viewport} tabIndex={0} aria-label="Notebook page" data-tool={effectiveTool} onPointerDownCapture={down} onPointerMove={move} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onDragStart={event=>{if(effectiveTool==='cursor'&&gesture.current)event.preventDefault();}} onDoubleClickCapture={event=>{
+    <div className="writing-scroll notebook-viewport" ref={viewport} tabIndex={0} aria-label="Notebook page" data-tool={effectiveTool} onPointerDownCapture={down} onMouseDownCapture={event=>{if(handledTap.current){handledTap.current=false;event.preventDefault();event.stopPropagation();}}} onPointerMove={move} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onDragStart={event=>{if(effectiveTool==='cursor'&&gesture.current)event.preventDefault();}} onDoubleClickCapture={event=>{
       if((effectiveTool!=='cursor'&&effectiveTool!=='text')||!editor||editor.isDestroyed||editor.view.composing||readOnly||(event.target as HTMLElement).closest('button,input,a,[contenteditable="false"]'))return;
       const at=point({x:event.clientX,y:event.clientY});if(at.y<0||at.y>geometry.bodyHeight||at.x<0||at.x>geometry.bodyWidth)return;
       const regions=measureNotebookRegions(editor),ink=hitNotebookRegion(regions,event.clientX,event.clientY);
@@ -495,8 +625,11 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
       }
     }}>
       <div className="notebook-extent" style={{position:'relative',width:Math.max(view.width,paperWidth*zoom+INSET*2),height:worldHeight*zoom+INSET*2}}>
-        <div className="notebook-scale" style={{position:'absolute',left:paperLeft,top:INSET,width:paperWidth*zoom,height:worldHeight*zoom}}>
-          <div className="notebook-world" ref={world} data-canvas-zoom={zoom} style={{width:paperWidth,minHeight:Math.max(view.height-INSET*2,shapeBottom),'--notebook-region-unit':`${geometry.bodyWidth/940}px`,'--notebook-content-height':`${contentExtent}px`,transform:`scale(${zoom})`,transformOrigin:'0 0'} as CSSProperties}>
+        {/* Resolve container margins against the unscaled paper. While IME
+            owns the caret, even a drawer resize must leave wrapping alone. */}
+        <div className="notebook-scale" style={{position:'absolute',left:paperLeft,top:INSET,width:paperWidth,height:worldHeight,
+          containerType:'inline-size',transform:`scale(${zoom})`,transformOrigin:'0 0'}}>
+          <div className="notebook-world" ref={world} data-canvas-zoom={zoom} style={{width:paperWidth,minHeight:Math.max(view.height-INSET*2,shapeBottom),'--notebook-region-unit':`${geometry.bodyWidth/940}px`,'--notebook-content-height':`${contentExtent}px`} as CSSProperties}>
             {floatingCSS&&<style>{floatingCSS}</style>}
             <div className="notebook-body-rules" aria-hidden="true" style={{left:geometry.bodyX,top:geometry.bodyY,width:geometry.bodyWidth,height:Math.max(geometry.bodyHeight,contentExtent),'--notebook-rule-phase':`${-(geometry.bodyY%ROW_HEIGHT)}px`} as CSSProperties}/>
             {children}
@@ -506,7 +639,7 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
                 const width=storedXToPaperX(shape.width,geometry.bodyWidth),height=shape.heightRows*ROW_HEIGHT;
                 return <div className={`notebook-shape${selected===shape.id?' is-selected':''}${shape.id==='draft'?' is-draft':''}`} key={shape.id} data-notebook-shape={shape.id} style={{left:storedXToPaperX(shape.x,geometry.bodyWidth),top:shape.row*ROW_HEIGHT,width,height}}>
                   <svg aria-hidden="true" width={width} height={height} overflow="visible"><g fill="none" stroke="currentColor" strokeWidth=".85" strokeLinecap="round" opacity=".7"><path d={pencilStroke(width,index)}/><path d={pencilStroke(width,index+1)} transform={`translate(0 ${height})`}/><path d={pencilStroke(height,index+2)} transform="rotate(90)"/><path d={pencilStroke(height,index+3)} transform={`translate(${width} 0) rotate(90)`}/></g></svg>
-                  {selected===shape.id&&!readOnly&&<button className="notebook-shape-handle" aria-label="Resize rectangle" onPointerDown={event=>begin(event,'resize',shape)}/>}
+                  {selected===shape.id&&!readOnly&&<button className="notebook-shape-handle" aria-label="Resize rectangle" style={{transform:`scale(${1/zoom})`}} onPointerDown={event=>begin(event,'resize',shape)}/>}
                 </div>;
               })}
             </div>
@@ -514,20 +647,20 @@ export default function NotebookSurface({editor,readOnly,pageId,page,children}:{
         </div>
       </div>
     </div>
-    <div className="notebook-tools" role="toolbar" aria-label="Page tools" aria-orientation="vertical">
-      {([{id:'cursor',label:'Select',key:'1',Icon:MousePointer2},{id:'text',label:'Text',key:'2',Icon:Type},{id:'hand',label:'Pan',key:'Space',Icon:Hand},{id:'rectangle',label:'Rectangle',key:'',Icon:Square}] as const).map(({id,label,key,Icon})=><button key={id} type="button" aria-label={label} aria-keyshortcuts={key||undefined} title={`${label}${key?` (${key})`:''}`} aria-pressed={effectiveTool===id} disabled={(id==='rectangle'||id==='text')&&readOnly} onClick={()=>switchTool(id)}><Icon size={18}/>{key&&<kbd className="notebook-tool-key" aria-hidden="true">{key}</kbd>}</button>)}
-      <hr/><button type="button" aria-label="Undo" title="Undo" disabled={readOnly||!history.undo} onClick={()=>editor?.commands.undo()}><Undo2 size={17}/></button><button type="button" aria-label="Redo" title="Redo" disabled={readOnly||!history.redo} onClick={()=>editor?.commands.redo()}><Redo2 size={17}/></button><button type="button" aria-label="Delete selected object" title="Delete selected object" disabled={readOnly||!selected&&!objectSelection?.ranges.length&&!objectSelection?.regionIds.length} onClick={remove}><Trash2 size={17}/></button>
-    </div>
+    <NotebookTools
+      tool={effectiveTool} choose={switchTool} readOnly={readOnly} history={history}
+      armed={armed} arm={operation=>{
+        if(readOnly||gesture.current||editor?.view.composing)return;
+        setTool('cursor');setArmed(operation);viewport.current?.focus({preventScroll:true});
+      }}
+      canDelete={!!(selected||objectSelection?.ranges.length||objectSelection?.regionIds.length)}
+      action={command=>{
+        if(!editor||editor.isDestroyed||readOnly||editor.view.composing)return;
+        if(command==='delete')remove();else editor.commands[command]();
+      }}
+      viewport={viewport} view={view} paper={{left:paperLeft,width:paperWidth,height:worldHeight}}
+      geometry={geometry} rectangles={rectangles} zoom={zoom} changeZoom={changeZoom}
+    />
     <div className="notebook-selection-status" role="status" aria-live="polite">{objectSelection&&(objectSelection.regionIds.length?`${objectSelection.regionIds.length} text regions selected`:`${objectSelection.ranges.length} text passages selected`)}</div>
-    <div className="notebook-navigation">
-      <button type="button" className="notebook-overview" aria-label="Page overview; drag to pan" title="Drag to pan" onPointerDown={event=>{if(event.button!==0||!viewport.current)return;event.preventDefault();event.currentTarget.setPointerCapture(event.pointerId);overviewGesture.current={pointer:event.pointerId,client:{x:event.clientX,y:event.clientY},scroll:{x:viewport.current.scrollLeft,y:viewport.current.scrollTop},scale:{x:map.scale*(event.currentTarget.clientWidth/116),y:map.scale*(event.currentTarget.clientHeight/148)},zoom};}} onPointerMove={event=>{
-        const g=overviewGesture.current;if(!g||g.pointer!==event.pointerId||!viewport.current)return;
-        const delta={x:overviewDragScrollDelta({x:event.clientX-g.client.x,y:0},g.scale.x,g.zoom).x,y:overviewDragScrollDelta({x:0,y:event.clientY-g.client.y},g.scale.y,g.zoom).y};
-        viewport.current.scrollLeft=g.scroll.x+delta.x;viewport.current.scrollTop=g.scroll.y+delta.y;
-      }} onPointerUp={event=>{overviewGesture.current=null;if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);}} onPointerCancel={()=>{overviewGesture.current=null;}} onKeyDown={event=>{if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();viewport.current?.scrollBy({top:event.key==='ArrowUp'?-120:event.key==='ArrowDown'?120:0,left:event.key==='ArrowLeft'?-120:event.key==='ArrowRight'?120:0});}}}>
-        <svg viewBox="0 0 116 148" preserveAspectRatio="none" aria-hidden="true"><rect className="notebook-overview-paper" x={map.offsetX} y={map.offsetY} width={map.width} height={map.height}/>{geometry.lines.map((line,index)=><path className="notebook-overview-ink" key={index} d={`M${map.offsetX+line.x*map.scale},${map.offsetY+line.y*map.scale}h${line.width*map.scale}`}/>)}{rectangles.map(shape=><rect className="notebook-overview-shape" key={shape.id} x={map.offsetX+(geometry.bodyX+storedXToPaperX(shape.x,geometry.bodyWidth))*map.scale} y={map.offsetY+(geometry.bodyY+shape.row*ROW_HEIGHT)*map.scale} width={storedXToPaperX(shape.width,geometry.bodyWidth)*map.scale} height={shape.heightRows*ROW_HEIGHT*map.scale}/>)}<rect className="notebook-overview-viewport" {...map.viewport}/></svg>
-      </button>
-      <div className="notebook-zoom" role="group" aria-label="Page zoom"><button type="button" aria-label="Zoom out" disabled={zoom<=.5} onClick={()=>changeZoom(zoom-.1)}><Minus size={17}/></button><output className="notebook-zoom-value" aria-label="Zoom level">{Math.round(zoom*100)}%</output><button type="button" aria-label="Zoom in" disabled={zoom>=2} onClick={()=>changeZoom(zoom+.1)}><Plus size={17}/></button></div>
-    </div>
   </div>;
 }

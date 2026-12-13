@@ -20,6 +20,7 @@ export interface NotebookSnapshot {
   pendingReviews: string[];
   pendingReviewTargets: PendingReviewTarget[];
   userId: string | null;
+  conflictPageId: string | null;
 }
 export interface LocalPage {
   page: Page;
@@ -58,7 +59,7 @@ export class NotebookHttpError extends Error {
 }
 
 const initialSnapshot: NotebookSnapshot = {
-  pages: [], ready: false, status: 'saving', message: null, pendingReviews: [], pendingReviewTargets: [], userId: null,
+  pages: [], ready: false, status: 'saving', message: null, pendingReviews: [], pendingReviewTargets: [], userId: null, conflictPageId: null,
 };
 const copy = <T,>(value: T): T => structuredClone(value);
 const sourceSignature = (sources: Source[]) => JSON.stringify(sources.map(({ localBlobId: _local, ...s }) => s));
@@ -82,6 +83,7 @@ function retainDeviceSources(remote: Source[], local: Source[] = []): Source[] {
 /** The engine is independent of React and IndexedDB so sync races can be tested. */
 export class NotebookEngine {
   private records = new Map<string, LocalPage>();
+  private savingReviews = new Map<string, ReviewJob>();
   private reviews = new Map<string, ReviewJob>();
   private uploads = new Map<string, { id: string; url: string }>();
   private listeners = new Set<() => void>();
@@ -125,6 +127,7 @@ export class NotebookEngine {
   private pending() { return this.reviews.size > 0 || [...this.records.values()].some(r => r.dirty); }
   private settledStatus(): SaveStatus {
     if (this.localWriteFailure) return 'error';
+    if (this.savingReviews.size || this.savingWrites.size) return 'saving';
     if (!this.online()) return 'offline';
     return this.pending() ? 'saving' : 'saved';
   }
@@ -146,9 +149,10 @@ export class NotebookEngine {
   private async selectUser(userId: string) {
     if (this.snapshot.userId === userId) return;
     this.scope++;
+    this.localWriteFailure = false;
     const generation = this.scope;
-    this.records.clear(); this.reviews.clear(); this.uploads.clear();
-    this.publish({ userId, ready: false, pages: [], pendingReviews: [] });
+    this.records.clear(); this.reviews.clear(); this.savingReviews.clear(); this.uploads.clear();
+    this.publish({ userId, conflictPageId: null, message: null, ready: false, pages: [], pendingReviews: [] });
     const cached = await this.persistence.load(userId);
     if (generation !== this.scope) return;
     cached.pages.forEach(r => this.records.set(r.page.id, r));
@@ -210,9 +214,13 @@ export class NotebookEngine {
     this.failedSyncs++;
     if (error instanceof NotebookHttpError && [401, 403].includes(error.status)) {
       this.scope++;
-      this.records.clear(); this.reviews.clear(); this.uploads.clear();
+      this.records.clear(); this.reviews.clear(); this.savingReviews.clear(); this.uploads.clear();
       await this.persistence.setLastUser(null);
-      this.publish({ ready: true, userId: null, status: 'error', message: 'Sign in to open and sync your notebook.' });
+      this.publish({ ready: true, userId: null, conflictPageId: null, status: 'error', message: 'Sign in to open and sync your notebook.' });
+      return;
+    }
+    if (this.localWriteFailure) {
+      this.publish({ status: 'error' });
       return;
     }
     const networkFailure = error instanceof TypeError || !this.online();
@@ -227,8 +235,9 @@ export class NotebookEngine {
     validateParent(page, [...this.records.values()].map(r => r.page));
     const record = { page, dirty: true, baseRevision: 0, sequence: 1 };
     this.records.set(page.id, record);
-    this.publish({ status: this.settledStatus() });
+    this.publish({ status: this.localWriteFailure ? 'error' : 'saving' });
     await this.persist(this.persistence.putPage(userId, copy(record)));
+    if (!this.online()) this.publish({ status: this.settledStatus() });
     this.queueSync();
     return page;
   }
@@ -262,8 +271,11 @@ export class NotebookEngine {
     this.records.set(id, record);
     // Do not rerender the whole notebook for every editor transaction.
     const contentOnly = Object.keys(patch).every(key => key === 'content');
-    if (!contentOnly || !old.dirty) this.publish({ status: this.settledStatus() });
+    if (!contentOnly || !old.dirty || this.snapshot.status === 'offline') {
+      this.publish({ status: this.localWriteFailure ? 'error' : 'saving' });
+    }
     await this.persist(this.persistence.putPage(userId, copy(record)));
+    if (!this.online()) this.publish({ status: this.settledStatus() });
     if (patch.archived === true) {
       // Keep the hierarchy intact offline; sync sends children before parents.
       const children = [...this.records.values()].filter(r => r.page.parentId === id && !r.page.archived && r.page.section === 'student');
@@ -278,14 +290,24 @@ export class NotebookEngine {
     const snapshot = copy(page.content);
     const sources = copy(page.sources);
     const selected = target === undefined ? undefined : validateReviewTarget(documentText(snapshot), target);
-    const candidates=[...page.reviews,...[...this.reviews.values()].filter(job=>job.pageId===id).map(job=>({...job,status:'marked' as const}))];
+    const candidates=[...page.reviews,...[...this.reviews.values(), ...this.savingReviews.values()].filter(job=>job.pageId===id).map(job=>({...job,status:'marked' as const}))];
     if (pendingPassageCovered(snapshot,selected,candidates)) {
       this.publish({ message: selected ? 'This passage is already marked for review.' : 'This version is already marked for review.' }); return;
     }
     const job: ReviewJob = { id: crypto.randomUUID(), pageId: id, snapshot, sources, ...(selected ? {target:selected} : {}), createdAt: Date.now() };
+    // Reserve the passage for duplicate clicks. Only committed jobs may appear
+    // as queued in the editor or be picked up by a concurrent sync.
+    const generation = this.scope;
+    this.savingReviews.set(job.id, job);
+    this.publish({ status: this.settledStatus() });
+    try {
+      await this.persist(this.persistence.putReview(userId, copy(job)));
+    } finally {
+      this.savingReviews.delete(job.id);
+    }
+    if (generation !== this.scope) return;
     this.reviews.set(job.id, job);
     this.publish({ status: this.settledStatus(), message: this.online() ? reviewQueuedOnline : reviewQueuedOffline });
-    await this.persist(this.persistence.putReview(userId, copy(job)));
     if (this.online()) await this.sync();
   }
   async addBlob(blob: Blob): Promise<string> {
@@ -299,6 +321,7 @@ export class NotebookEngine {
     const userId = this.snapshot.userId;
     return userId ? this.persistence.getBlob(userId, id) : undefined;
   }
+  dismissConflict = () => { this.publish({ conflictPageId: null }); };
   dismissMessage = () => { this.publish({ message: null }); };
 
   private async materializeSources(sources: Source[], userId: string, generation: number): Promise<Source[]> {
@@ -347,10 +370,19 @@ export class NotebookEngine {
   }
   private async preserveConflict(id: string, remote: Page, userId: string, generation: number) {
     if (generation !== this.scope) return;
+    // A review can be submitted while a page save is in flight. Let any
+    // pending local writes finish before separating the two versions.
+    while ([...this.savingReviews.values()].some(job => job.pageId === id)) {
+      await this.flushLocal();
+      if (generation !== this.scope) return;
+    }
     const local = this.records.get(id);
     if (!local) return;
+    const queued = [...this.reviews.values()].filter(job => job.pageId === id);
     const conflict = newPage('student', local.page.parentId);
-    conflict.title = `${local.page.title || 'Untitled'} · local copy`;
+    const suffix = ' · local copy';
+    const title = (local.page.title || 'Untitled').slice(0, 500 - suffix.length).replace(/[\uD800-\uDBFF]$/, '');
+    conflict.title = title + suffix;
     conflict.content = stripAnnotationBindings(copy(local.page.content));
     conflict.sources = copy(local.page.sources);
     conflict.archived = false;
@@ -363,12 +395,14 @@ export class NotebookEngine {
     await this.persist(this.persistence.putPage(userId, copy(record)));
     await this.persist(this.persistence.putPage(userId, copy(serverRecord)));
     // A review queued on this device belongs with its preserved local copy.
-    for (const [jobId, job] of this.reviews) if (job.pageId === id) {
+    for (const job of queued) {
+      if (generation !== this.scope) return;
       const moved = { ...job, pageId: conflict.id, snapshot: stripAnnotationBindings(job.snapshot) };
-      this.reviews.set(jobId, moved);
+      this.reviews.set(job.id, moved);
       await this.persist(this.persistence.putReview(userId, copy(moved)));
     }
-    this.publish({ message: `Another device changed “${local.page.title || 'Untitled'}”. Your writing is preserved in “${conflict.title}”.` });
+    if (generation !== this.scope) return;
+    this.publish({ conflictPageId: conflict.id, message: `Another device changed “${local.page.title || 'Untitled'}”. Your writing is preserved in “${conflict.title}”.` });
   }
   sync(): Promise<void> {
     if (this.syncing) return this.syncing;
@@ -381,7 +415,7 @@ export class NotebookEngine {
   }
   private async syncOnce() {
     if (!this.snapshot.ready) await this.initialize();
-    if (!this.online()) { this.publish({ status: 'offline' }); return; }
+    if (!this.online()) { this.publish({ status: this.settledStatus() }); return; }
     this.publish({ status: 'syncing' });
     try {
       const remote = await this.transport.notebook();
@@ -542,6 +576,8 @@ export const getPage = (id: string): Page | undefined => notebook.getPage(id);
 export const createPage = (parentId: string | null = null): Promise<Page> => notebook.create(parentId);
 export const updatePage = (id: string, patch: Parameters<NotebookEngine['update']>[1]): Promise<void> => notebook.update(id, patch);
 export const markForReview = (id: string, target?: ReviewTarget): Promise<void> => notebook.mark(id, target);
+export const dismissConflict = notebook.dismissConflict;
+export const isQueueNotice = (message: string) => reviewQueueMessages.has(message);
 export const syncNow = (): Promise<void> => notebook.sync();
 export const addBlob = (file: Blob): Promise<string> => notebook.addBlob(file);
 export const getBlob = (id: string): Promise<Blob | undefined> => notebook.getBlob(id);

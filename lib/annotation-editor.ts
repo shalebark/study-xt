@@ -3,7 +3,7 @@ import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { isHistoryTransaction, redo, undo } from '@tiptap/pm/history';
 import { ReplaceAroundStep, type Step } from '@tiptap/pm/transform';
 import type { Mark as PMMark, Node as PMNode } from '@tiptap/pm/model';
-import { documentOffsetAt, editorDocumentText, positionAtDocumentOffset, resolveReviewTarget } from './editor-formatting.ts';
+import { documentOffsetAt, editorDocumentText, positionAtDocumentOffset, resolveReviewTarget, selectionDocumentRange } from './editor-formatting.ts';
 import type { Review, ReviewTarget } from './model.ts';
 import { CANVAS_WIDTH, MAX_CANVAS_ROWS, MIN_REGION_WIDTH } from './canvas.ts';
 
@@ -106,9 +106,15 @@ export function annotationEditPlugin() {
         const after = index + 1 < tr.docs.length ? tr.docs[index + 1] : tr.doc;
         if (preservesWritingWithRegionGeometry(step, tr.docs[index], after)) return;
         const bindings = editorBindings(tr.docs[index]);
-        step.getMap().forEach((oldStart, oldEnd) => {
+        step.getMap().forEach((oldStart, oldEnd, newStart, newEnd) => {
           for (const binding of bindings) {
-            const touched = oldStart === oldEnd ? oldStart > binding.from && oldStart < binding.to : oldStart < binding.to && oldEnd > binding.from;
+            // An empty suggestion points to the position immediately before
+            // its atom. Entering text there resolves just that suggestion.
+            const touched = oldStart === oldEnd
+              ? binding.type === 'correctionPoint'
+                ? oldStart === binding.from && newEnd > newStart && !!after.textBetween(newStart, newEnd)
+                : oldStart > binding.from && oldStart < binding.to
+              : oldStart < binding.to && oldEnd > binding.from;
             if (touched) invalid.add(binding.key);
           }
         });
@@ -148,6 +154,26 @@ export const AnnotationEditing = Extension.create({
 });
 
 export interface PendingReview { reviewId: string; target: ReviewTarget; snapshot: import('./model.ts').DocNode }
+
+/** A snapshot counts structural separators. Inline marks can only carry
+ * separators between marked runs, never before the first or after the last. */
+export function annotationRange(doc: PMNode, range: { start:number; end:number }, mark:PMMark) {
+  const from = positionAtDocumentOffset(doc,range.start);
+  const to = positionAtDocumentOffset(doc,range.end,true);
+  let first: number | undefined, last: number | undefined;
+  let complete = true;
+  doc.nodesBetween(from,to,(node,pos,parent) => {
+    if (node.type.name === 'image') complete = false;
+    if (!node.isText && node.type.name !== 'hardBreak') return;
+    if (!parent?.type.allowsMarkType(mark.type) || !mark.isInSet(mark.addToSet(node.marks))) complete = false;
+    first ??= Math.max(from,pos);
+    last = Math.min(to,pos+node.nodeSize);
+  });
+  if (!complete || first === undefined || last === undefined || first >= last) return null;
+  const projected = selectionDocumentRange(doc,first,last);
+  return projected.start === range.start && projected.end === range.end ? {from:first,to:last} : null;
+}
+
 function addTextAnnotation(tr: Transaction, from: number, to: number, mark: PMMark) {
   tr.doc.nodesBetween(from, to, (node, position) => {
     if (node.type.name === 'correctionPoint') return false;
@@ -175,22 +201,19 @@ export function seedAnnotationTransaction(editor: Editor, reviews: Review[], pen
     initialized.add(key);
     if (!target) return;
     const resolved = resolveReviewTarget(text, snapshotText, target);
-    if (resolved) addTextAnnotation(tr, positionAtDocumentOffset(doc, resolved.start), positionAtDocumentOffset(doc, resolved.end, true), schema.marks.reviewAnchor.create({ reviewId }));
+    const mark = schema.marks.reviewAnchor.create({reviewId});
+    const range = resolved && annotationRange(doc,resolved,mark);
+    if (range) addTextAnnotation(tr, range.from, range.to, mark);
   };
-  const supersedeOlder = (newer: Review) => {
-    if (!newer.target) return;
-    const scope = resolveReviewTarget(text, newer.snapshotText, newer.target);
-    if (!scope) return;
+  const supersedeOlder = (newer: Review, scope: {start:number;end:number}) => {
     const bindings = editorBindings(tr.doc);
     const superseded = (reviewId: string, from: number, to: number, point: boolean) => {
       const older = reviewById.get(reviewId);
       if (!older || older.id === newer.id || older.status !== 'reviewed' || older.submittedAt > newer.submittedAt || (older.submittedAt === newer.submittedAt && (older.completedAt ?? 0) > (newer.completedAt ?? 0))) return false;
       const target = older.target ?? { start: 0, end: older.snapshotText.length, quote: older.snapshotText };
-      let owner = resolveReviewTarget(text, older.snapshotText, target);
-      if (!owner) {
-        const liveScope = bindings.find(binding => binding.type === 'reviewAnchor' && binding.reviewId === older.id);
-        if (liveScope) owner = { start: documentOffsetAt(doc, liveScope.from), end: documentOffsetAt(doc, liveScope.to) };
-      }
+      const liveScope = bindings.find(binding => binding.type === 'reviewAnchor' && binding.reviewId === older.id);
+      let owner = liveScope ? selectionDocumentRange(doc,liveScope.from,liveScope.to)
+        : resolveReviewTarget(text, older.snapshotText, target);
       const start = documentOffsetAt(doc, from), end = point ? start : documentOffsetAt(doc, to);
       // A nonempty surviving correction is itself a proven part of its old
       // scope. Points need that scope to avoid stealing an adjacent insertion.
@@ -210,21 +233,29 @@ export function seedAnnotationTransaction(editor: Editor, reviews: Review[], pen
     const phase = `${review.id}:reviewed`;
     if (review.status !== 'reviewed' || initialized.has(phase)) continue;
     initialized.add(phase);
-    supersedeOlder(review);
+    // Once a pending binding has been removed, text equality is no longer
+    // proof of identity. A late result still belongs to the immutable record.
+    const live = review.target && editorBindings(tr.doc).find(binding =>
+      binding.type === 'reviewAnchor' && binding.reviewId === review.id);
+    const scope = live && selectionDocumentRange(doc,live.from,live.to);
+    if (review.target && (!scope || text.slice(scope.start,scope.end) !== review.target.quote)) continue;
+    if (scope) supersedeOlder(review,scope);
+    const shift = scope && review.target ? scope.start - review.target.start : 0;
     for (const correction of review.corrections) {
       const attrs = { reviewId: review.id, correctionId: correction.id };
       if (correction.start === correction.end) {
-        // Empty quotes cannot prove identity: the prefix before offset zero is
-        // equal in every document. Bind insertions through their unchanged
-        // selected passage (or the full context for legacy page reviews).
-        const target = review.target ?? { start: 0, end: review.snapshotText.length, quote: review.snapshotText };
-        const scope = target.quote ? resolveReviewTarget(text, review.snapshotText, target)
-          : text === review.snapshotText ? { start: 0, end: 0 } : null;
-        const position = scope ? correction.start + scope.start - target.start : undefined;
-        if (position !== undefined) points.push({ position: positionAtDocumentOffset(doc, position, true), ...attrs });
+        // Legacy whole-page reviews have no passage binding.
+        const whole = scope ? null : resolveReviewTarget(text,review.snapshotText,
+          { start:0,end:review.snapshotText.length,quote:review.snapshotText });
+        if (scope || whole || text === review.snapshotText) {
+          points.push({position:positionAtDocumentOffset(doc,correction.start + (whole?.start ?? shift),true),...attrs});
+        }
       } else {
-        const resolved = resolveReviewTarget(text, review.snapshotText, { start: correction.start, end: correction.end, quote: correction.quote });
-        if (resolved) addTextAnnotation(tr, positionAtDocumentOffset(doc, resolved.start), positionAtDocumentOffset(doc, resolved.end, true), schema.marks.correctionAnchor.create(attrs));
+        const resolved = scope ? {start:correction.start+shift,end:correction.end+shift}
+          : resolveReviewTarget(text,review.snapshotText,correction);
+        const mark = schema.marks.correctionAnchor.create(attrs);
+        const range = resolved && text.slice(resolved.start,resolved.end) === correction.quote && annotationRange(doc,resolved,mark);
+        if (range) addTextAnnotation(tr,range.from,range.to,mark);
       }
     }
   }

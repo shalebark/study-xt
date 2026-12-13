@@ -10,7 +10,7 @@ import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import Image from '@tiptap/extension-image';
 import { Heading1, Heading2, List, ListOrdered, Quote, Pilcrow } from 'lucide-react';
-import { documentText, type DocNode, type Page, type ReviewTarget } from '../lib/model.ts';
+import type { DocNode, Page, ReviewTarget } from '../lib/model.ts';
 import { Highlight, TextStyle, PencilColors } from '../lib/editor-formatting.ts';
 import { handlePlainWritingEnter, prepareSlashCommand, slashQueryAtSelection } from '../lib/plain-writing.ts';
 import { AnnotationDocument, AnnotationEditing, CorrectionAnchor, CorrectionPoint, ReviewAnchor, editorBindings, seedAnnotationTransaction, type EditorBinding } from '../lib/annotation-editor.ts';
@@ -37,41 +37,53 @@ export interface PageEditorProps {
   pendingReviewTargets?: { pageId: string; reviewId: string; target: ReviewTarget; snapshot: DocNode }[];
 }
 
-type MarkedTarget = { reviewId: string; target: ReviewTarget; snapshotText: string; reviewed: boolean };
+type MarkedTarget = { reviewId: string; reviewed: boolean; local?: boolean };
 type ReviewMarkerState = { targets: MarkedTarget[]; decorations: DecorationSet };
 const reviewMarkerKey = new PluginKey<ReviewMarkerState>('notebook-review-targets');
 
 function reviewCheckDecorations(doc: ProseMirrorNode, targets: MarkedTarget[]): DecorationSet {
-  const pending = new Set(targets.filter(target => !target.reviewed).map(target => target.reviewId));
+  const pending = new Map(targets.filter(target => !target.reviewed).map(target => [target.reviewId,target]));
   const passages: Decoration[] = [];
   doc.descendants((node, position) => {
     if (!node.isText && node.type.name !== 'hardBreak') return;
     for (const mark of node.marks) {
       if (mark.type.name === 'reviewAnchor' && pending.has(mark.attrs.reviewId)) {
         passages.push(Decoration.inline(position, position + node.nodeSize, {
-          class: 'review-pending-passage', title: 'Marked for review',
+          class: 'review-pending-passage', title: pending.get(mark.attrs.reviewId)?.local ? 'Queued on this device' : 'Waiting for teacher',
           'data-review-id': mark.attrs.reviewId,
         }));
       }
     }
   });
   const positions = new Map<number, MarkedTarget>();
-  for (const binding of editorBindings(doc)) {
+  const bindings = editorBindings(doc);
+  const withCorrections = new Set(bindings.filter(item => item.type !== 'reviewAnchor').map(item => item.reviewId));
+  for (const binding of bindings) {
     if (binding.type !== 'reviewAnchor') continue;
     const target = targets.find(target => target.reviewId === binding.reviewId);
     if (target?.reviewed) positions.set(binding.to, target);
   }
   return DecorationSet.create(doc, [...passages, ...[...positions].map(([position, target]) => Decoration.widget(position, () => {
-    const check = document.createElement('span');
+    const interactive = withCorrections.has(target.reviewId);
+    const check = document.createElement(interactive ? 'button' : 'span');
+    if (check instanceof HTMLButtonElement) check.type = 'button';
     check.className = `review-selection-check${target.reviewed ? ' is-reviewed' : ''}`;
     check.textContent = '✓';
     check.contentEditable = 'false';
-    check.title = target.reviewed ? 'Reviewed passage' : 'Marked for review';
-    check.setAttribute('role', 'img');
+    check.title = interactive ? 'Reviewed passage. Open teacher’s note' : 'Reviewed passage. No changes';
+    if (!interactive) check.setAttribute('role', 'img');
+    const next = doc.resolve(position).nodeAfter;
+    if (!next || next.type.name === 'hardBreak') check.classList.add('at-line-end');
     check.setAttribute('aria-label', check.title);
     check.setAttribute('data-review-id', target.reviewId);
     return check;
-  }, { side: 1, key: target.reviewId }))]);
+  }, {
+    side: 1,
+    key: target.reviewId + ':' + withCorrections.has(target.reviewId) + ':' + doc.resolve(position).nodeAfter?.type.name,
+    // Enter on a keyboard-focused check must never insert a newline in the draft.
+    stopEvent: event => event.target instanceof HTMLButtonElement,
+    ignoreSelection: true,
+  }))]);
 }
 
 const ReviewChecks = Extension.create({
@@ -107,8 +119,8 @@ type SlashMenu = { from: number; to: number; query: string; left: number; top: n
 function EditorSession({ page, readOnly, onChange, showCorrections, pendingReviewTargets = [], canvas = false, onEditor }: PageEditorProps) {
   const markedTargets = useMemo(() => {
     const targets = new Map<string, MarkedTarget>();
-    for (const item of page.reviews) if (item.target) targets.set(item.id, { reviewId: item.id, target: item.target, snapshotText: item.snapshotText, reviewed: item.status === 'reviewed' });
-    for (const item of pendingReviewTargets) targets.set(item.reviewId, { reviewId: item.reviewId, target: item.target, snapshotText: documentText(item.snapshot), reviewed: false });
+    for (const item of pendingReviewTargets) targets.set(item.reviewId, { reviewId:item.reviewId, reviewed:false, local:true });
+    for (const item of page.reviews) if (item.target) targets.set(item.id, { reviewId:item.id, reviewed:item.status === 'reviewed' });
     return [...targets.values()];
   }, [page.reviews, pendingReviewTargets]);
   const editable = !readOnly;
@@ -357,7 +369,7 @@ function EditorSession({ page, readOnly, onChange, showCorrections, pendingRevie
     if (binding.type === 'reviewAnchor') return [];
     const review = page.reviews.find(review => review.id === binding.reviewId && review.status === 'reviewed');
     const correction = review?.corrections.find(correction => correction.id === binding.correctionId);
-    return correction ? [{ ...correction, id: `${binding.reviewId}_${correction.id}`, from: binding.from, to: binding.type === 'correctionPoint' ? binding.from : binding.to }] : [];
+    return correction ? [{ ...correction, id: `${binding.reviewId}_${correction.id}`, reviewId:binding.reviewId, from: binding.from, to: binding.type === 'correctionPoint' ? binding.from : binding.to }] : [];
   });
 
   const body = <div className={`page-editor${readOnly ? ' is-readonly' : ''}${canvas ? ' canvas-editor' : ''}`} ref={rootRef}>
