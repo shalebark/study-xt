@@ -4,6 +4,12 @@ This is the platform checklist accompanying the [current specifications](specifi
 
 The current delivery is the browser app. Desktop and mobile should share the same notebook, document model, review history and permission rules. Native desktop or mobile binaries are outside this iteration; browser installation must not be described as a native release.
 
+## Redesign checks
+
+Chrome exercised the production app at 320×568, 390×844, 768×1024 and 1440×900 using synthetic pages and intercepted API responses. Additional component runs covered simulated touch, an interrupted drag, tap-to-place, a touch box selection, Delete and Undo, and a simulated composition during the Sources split. See [verification boundaries](specifications/implementation-status.md).
+
+On a physical phone, check the bottom tool row above the keyboard and the minimized player. Scroll with one finger, arm Move area, cancel with a second touch, edit corrected Japanese text and undo. Verify playback continues while minimized and pauses on a page change. Check VoiceOver and TalkBack focus when a sheet closes.
+
 ## Behaviors to preserve
 
 | Area | Desktop browser | Mobile/tablet browser |

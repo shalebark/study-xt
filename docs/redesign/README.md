@@ -1,8 +1,8 @@
 # Study · Notebook redesign
 
-**Design proposal · 13 December 2026**
+**Approved design · 13 December 2026**
 
-Based on [0ef1b0b](https://github.com/shalebark/study-xt/commit/0ef1b0b28e9909588b040f764749930c08179309). The proposal lives entirely in this directory. The [existing product specifications](../specifications/README.md) still describe the accepted notebook.
+The browser implementation on `codex/redesign` follows this review of [0ef1b0b](https://github.com/shalebark/study-xt/commit/0ef1b0b28e9909588b040f764749930c08179309). The walkthrough and PDF preserve the original design presentation. See the [implementation captures](../design-references/README.md#redesign-implementation) and [current specifications](../specifications/README.md) for the working product.
 
 [Read the illustrated review](Study-design-review.pdf) · [Open the walkthrough locally](index.html) · [Interaction specification](interaction-spec.md) · [Evidence and critique](design-record.md)
 

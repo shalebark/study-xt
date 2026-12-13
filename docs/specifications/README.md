@@ -18,7 +18,7 @@ The latest explicit owner decision wins over an earlier conversation or experime
 
 ## Baseline
 
-The owner accepted version 0.1.0 at commit `221839d3478ee838c485c8b6761b014bf1f6b6ee` (tag `v0.1.0`). The subsequent browser fixes covered here are at `2ac0d5ffbe8c6e6cefee293965d638e901ade201`: region-selection formatting and visual-line Up/Down movement. This documentation work changes no application behavior and creates no new release tag.
+The owner accepted version 0.1.0 at `221839d`. The redesign branch retains the region formatting and visual-line navigation changes from `2ac0d5f` and implements the [reviewed design](../redesign/README.md). The original tag is unchanged.
 
 ## Keeping the record useful
 

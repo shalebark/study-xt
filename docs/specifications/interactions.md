@@ -71,7 +71,11 @@ Clicking a new caret location, typing, horizontal navigation or changing focus s
 
 Select a contiguous passage and use **Mark for review** in the formatting toolbar or right-click menu. The learner's current words, exact UTF-16 range, full immutable context and sources are captured. Marking queues a submission; it does not imply automatic teacher processing.
 
-Pending passages use a subtle passage decoration. **Already marked** prevents another submission when pending live bindings, or eligible unseeded queue entries, fully cover the selection. Adjacent pending ranges can provide full coverage together. Identical words at another location remain distinct. Changed passages and completed reviews can be submitted again.
+Before queueing, rehearse the exact anchor transaction. If an edge falls on an unsupported structural separator, keep the selection and ask the writer to start and end on a character. A representable hard break within the passage remains valid. Never trim the quote. Show Saving until local persistence succeeds, then distinguish Queued on this device from Waiting for teacher.
+
+Pending passages use a broken ochre underline. **Already marked** prevents duplicates when pending bindings or queued jobs fully cover the selection. Adjacent pending ranges can provide full coverage together. Identical words at another location remain distinct. Changed passages and completed reviews can be submitted again.
+
+In My notes, the active page's mark count opens the next live correction. Navigate other marks in the explanation, including insertions and marks with no room for a red label. Edit selects just the affected words or places the caret at an insertion. The learner controls the revision. Past reviews in the page options show dated immutable excerpts, including feedback on writing that has since changed. Recreating the same words must never reattach a removed binding.
 
 Completed review bindings can show a small check. Corrections are red strikes and teacher writing above or nearby, with local explanation popovers. Editing corrected text removes its visible annotation quietly; undo restores it. Moving unrelated writing over a teacher label must not relocate that label away from its own writing area.
 
@@ -90,7 +94,11 @@ Teacher pages support reading and copying but reject learner edits. Current obje
 
 ## Tools, camera and overview
 
-The lower-left strip contains Select, Text, Pan, Rectangle, Undo, Redo and Delete selected object. Desktop shortcut badges identify `1`, `2` and Space. The title and paper frame remain part of the notebook; navigation and sources use the edge drawers.
+The lower-left strip contains Select, Text, Pan, Rectangle, Undo, Redo and Delete selected object. Desktop badges for `1`, `2` and Space sit inside their buttons. The title and paper frame remain part of the notebook. Navigation and Sources use the edge drawers.
+
+On phones and short screens the tool row sits at the bottom. Open Select options to arm Move area or Box select. A normal scroll leaves writing in place. A second contact cancels the armed gesture. Done on a box selection reveals the page actions without discarding the selection. The zoom button reveals the overview when space is tight.
+
+Hover or keyboard focus previews a folder or Sources on a wide screen. Click or Enter pins it. Escape dismisses the active layer. Ctrl/Command+K searches the current section. Phone and tablet panels own focus while covering the page. Opening and closing the split preserves the active caret or reading position within the available scroll range.
 
 `1` selects Select; `2` selects Text. These shortcuts are inactive while typing, composing, operating menus/dialogs or using native controls. Hold Space outside editing for temporary pan; ordinary typed spaces remain spaces. Pan-tool and middle-pointer drags also pan the local viewport.
 
@@ -109,5 +117,3 @@ Object highlights, caret placement, opening menus/drawers and camera changes do 
 - Native desktop/mobile packaging and physical-device Japanese IME/touch parity remain unverified or deferred; see [platform parity](../platform-parity.md).
 - There is no dedicated text-area resize affordance in the current controller. Text widths are stored, and moving writing toward the paper edge may reduce available wrapping width; rectangle resizing is a separate tool affordance.
 - Marquee selections support formatting/copy/deletion but do not yet support contextual Cut, Paste or review submission. Converting them to an enclosing normal range would incorrectly include unselected writing.
-- Structural paragraph separators at the edge of a review target are not fully represented by the current inline anchor model; see the product limitation. Snapshot targets and teacher records must remain exact.
-- The page-title input currently caps at 240 characters although storage/server validation accepts 500. This is an implementation mismatch, not an agreed product limit.

@@ -1,6 +1,6 @@
-# Study · Proposed interaction specification
+# Study · Notebook interaction specification
 
-**Status** — candidate behavior for product review. This document describes the intended implementation. [Evidence and critique](design-record.md) distinguishes the parts demonstrated in the prototype. The [product](../specifications/product.md), [interaction](../specifications/interactions.md) and [visual](../specifications/visual-design.md) contracts govern everything left unchanged.
+**Approved direction, 13 December 2026.** This is the design target. [Implementation status](../specifications/implementation-status.md) records what has been verified in the app, including session-only playback preferences and physical-device checks still needed. [Evidence and critique](design-record.md) covers the earlier prototype.
 
 ## 1. Keep the sentence in view
 
@@ -113,4 +113,4 @@ The contrast values use the stated solid foreground and paper colors. They are d
 2. **Review and correction** — address boundary round-tripping in [annotation editing](../../lib/annotation-editor.ts), delivery truth in [store](../../lib/store.ts), and action state in [editor menus](../../components/editor-menus.tsx). Extend [correction overlay](../../components/correction-overlay.tsx) with keyboard access independent of label placement. Exercise local failure before success.
 3. **Paper and touch** — introduce the shell states in [notebook styles](../../components/notebook.css) and [notebook surface](../../components/notebook-surface.tsx). Keep [view geometry](../../lib/notebook-navigation.ts) separate from storage. Verify real IME, screen readers, text zoom and finger gestures with [platform parity](../platform-parity.md).
 
-Treat changes to touch gestures, tab visibility, compact formatting, colors, temporary split and source pairing as proposals for approval. When implementing an accepted change, update the corresponding product specifications and decision history, preserve application checks, and record device evidence separately.
+See [decision history](../specifications/decision-history.md) for the accepted changes to touch gestures, tabs, compact formatting, colors, temporary split and source pairing.

@@ -4,9 +4,9 @@ A browser-first Japanese study notebook. Write continuously on a wide ruled page
 
 Product behavior, design philosophy, interaction rules, visual references and known limitations are versioned in the [specification repository](docs/specifications/README.md). Start there before changing the experience.
 
-## Design proposal
+## Notebook redesign
 
-The [redesign review and interactive mockups](docs/redesign/README.md) explore listening alongside the page, marking a passage, revising a word and working on a phone. The prototype uses fictional content and runs locally. The application and accepted specifications are unchanged.
+This branch implements the [reviewed design](docs/redesign/README.md) in the browser app. Open Sources beside your writing, minimize the recording while you work, and step through feedback on the page. The separate [design walkthrough](docs/redesign/index.html) still uses fictional content. See [implementation status](docs/specifications/implementation-status.md) for verification and limitations.
 
 ## First version
 

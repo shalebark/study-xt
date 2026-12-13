@@ -14,26 +14,26 @@ There is no visible brand, logo, slogan, motivational footer, tape decoration or
 
 ## Paper, width and ruling
 
-The writing area is wider than the former fixed 940px column. At 100% view zoom, the paper world uses the viewport width minus 32px, capped at 2000px, with room around the writing for tools and teacher marks. The supplied layout sketch guides that use of space; its approximate proportions are not a requirement to shrink mobile writing to a fixed percentage.
+At 100% zoom, use all available sheet width up to 2000px. Keep the paper edge fixed around the scroll viewport. From 1020px, pinned Sources reserves `clamp(364px, 30vw, 442px)` plus a 16px gap on the right. Smaller screens use an overlay. Resolve writing gutters against the available paper width.
 
 Current unzoomed layout values:
 
 | Element | Value |
 | --- | --- |
-| Outer screen inset | 16px |
-| Desktop left/right paper padding, viewport ≥1100px | `clamp(140px, 10vw, 190px)` |
-| Padding at 720–1099px | 64px left, 148px right |
-| Padding below 720px | 44px left, 28px right |
-| Top paper padding | 42px |
+| Outer screen inset | 16px, reduced to 8px below 720px |
+| Side gutters at sheet widths ≥1100px | `clamp(140px, 10cqw, 190px)` |
+| Side gutters on narrower sheets | 112px at 901–1099px, 90px at 761–900px and 72px below that |
+| Phone gutters below 720px viewport width | 22px, leaving 330px for writing at 390px |
+| Top paper padding | 42px, 50px on phones including 36px reserved above the scroller for the top tabs |
 | Title layout height | 36px |
-| Gap after the title | 48px |
-| Body start within the paper world | 126px: `42 + 36 + 48` |
+| Gap after the title | 48px, 44px on phones |
+| Body start within the sheet at 100% | 126px on desktop, 130px on phones |
 | Body ruling pitch | 30px |
-| Bottom padding | 140px; 240px on phones so writing can clear the controls |
+| Bottom padding | 180px, 240px on phones to clear the controls |
 
-Margins are blank paper. Rules belong only to the writable body; they do not continue into the outer margins or the title/body gap. The gap cannot become a writing region. A continuous muted-red pencil divider sits between title and body, centered at world Y102. It is one stretched stroke across the writing width, not repeated short dashes.
+Margins are blank paper. Rules belong only to the writable body. The gap cannot become a writing region. A continuous muted-red divider stretches across the writing width, centered at world Y102 or Y106 on phones.
 
-Within the body, ruling is one continuous layer. It must not restart inside paragraphs, headings, lists, images or placed writing. Changing text size or formatting must not move its phase. The rule layer uses the actual body bounds and offsets its pattern by `-(bodyY % 30)`; at the current body start this is −6px.
+Within the body, one continuous rule layer follows the actual body bounds. Its phase is `-(bodyY % 30)`, or −6px on desktop and −4px within the phone scroller. Keep that rhythm through paragraphs, headings, lists, images and placed writing.
 
 Paper, rules, writing and annotations move together during native scrolling and explicit view zoom. Zoom changes the view of the document; it does not rewrite stored font sizes. The surrounding controls remain at screen size.
 
@@ -41,7 +41,7 @@ Paper, rules, writing and annotations move together during native scrolling and 
 
 The main writing frame has top, left, right **and bottom** paper edges. They suggest the thickness of a cut sheet rather than a clean CSS card border. Use shallow, calm irregularity, a fine neutral seam, an inner light edge and a subtle outer shadow. Avoid repetitive waves, obvious torn-paper teeth and heavy elevation.
 
-Current edges use small 512×24px SVG strips. Their contours drift only by a fraction of a pixel over long stretches. The strips are decorative overlays around the article; their 24px boxes are not thick borders or content padding. Edge changes must not alter note geometry or clip teacher ink. Any filtering is confined to these small static assets, never applied to text or the full tall document.
+Use the existing 512×24px decorative SVG strips around the sheet viewport, clipped to a shallow rim so they cannot obscure controls. Keep the sheet #FCFCF8 against a #E8EBE7 desk. Never filter writing or the tall document.
 
 ## Typography and caret
 
@@ -68,13 +68,13 @@ The page title receives an automatic pencil underline. H1, H2 and H3 text do **n
 
 ## Graphite and teacher ink
 
-The notebook uses warm white paper and graphite detail, with restrained stationery colors around it. The base notebook paper is `#fcfcf9`; the cut-paper assets use the closely matching `#fcfcf8`. Default writing is `#4e4d47`. The body rules use `#c9d2d940`, giving a faint blue-gray line without competing with text.
+The notebook uses warm white paper and graphite detail, with restrained stationery colors around it. Both the paper and its cut edges use `#fcfcf8`. Default writing is `#3f423e`. The body rules use `#c0d1dc66`, giving a faint blue-gray line without competing with text.
 
 Text, underline and strikethrough have the same four visible color names, but independent attributes and pigment values:
 
 | Name | Text | Underline | Strikethrough |
 | --- | --- | --- | --- |
-| Black | Inherited default `#4e4d47` | `#625f54` | `#26231f` |
+| Black | Inherited default `#3f423e` | `#625f54` | `#26231f` |
 | Red | `#b3483a` | `#9a4b43` | `#9f2923` |
 | Blue | `#337ea9` | `#517896` | `#205f91` |
 | Green | `#448361` | `#5b7d58` | `#2c663c` |
@@ -109,17 +109,17 @@ Retain the stored highlight color through this decoration. The existing highligh
 
 ## Navigation and editing chrome
 
-Only the tips of the sticky folder tabs show at rest. Approaching the relevant edge region reveals the lightly tilted tabs. My notes and Teacher's notes open on the left; Sources has the matching treatment on the right. The tabs have soft paper shading rather than bright navigation-card styling.
+The sage notebook and apricot feather identify My notes and Teacher’s notes. Blue headphones identify Sources. The icon tips sit along the sides on desktop and along the top on phones. Each remains recognizable without hover. Keep the short reveal motion optional under reduced motion.
 
 Hover, keyboard focus and touch/click all provide a route to the drawers. Clicking pins a drawer open; moving between a tab and its panel must not cause flicker. Escape closes and returns focus without immediately reopening the drawer. The short reveal motion respects reduced-motion preferences. Page creation, nesting, moving and search belong in the side folders, not inside the writing.
 
-The compact page tools sit low in the left margin. Overview and explicit zoom controls sit in the bottom-right margin. The overview pans by dragging, with no initial jump; clicking it does not jump or zoom the page. Keep these controls clear of writing where space allows and retain enough bottom scroll space on phones.
+The compact page tools sit low in the left margin with shortcuts inside the buttons. Overview and zoom sit in the bottom-right margin. Use a bottom tool row and a collapsible overview on phones. Place the compact recording above that row. Selection and feedback controls take priority in constrained layouts.
 
 Formatting appears at an active caret, text selection or box-selected writing. It is a small, loose-paper contextual toolbar, not a permanent bold/italic/header strip. Font-family and size controls, four-color text/decoration palettes and highlights use this same surface. Menus stay legible at screen size while the paper is zoomed. Hovering over writing may show a small non-interactive font-family/size hint.
 
 Box-selected passages use a pale gray-blue inline tint. A marquee is visible only during its drag. Writing regions have no permanent frames, dotted guides, resize boxes or invisible move-button hit areas around their text. Current Select/Text/Pan behavior belongs in the interaction specification; the appearance must not imply extra block containers.
 
-Copy actions live in the right-click menu, with Copy without corrections immediately below Copy. There is no standalone Copy control. Selected-passage review uses the contextual action rather than a page-level review button or promotional footer. Pending review is indicated directly on the selected words by a subtle amber tint and fine dashed outline. This is an accepted placeholder for future refinement, not a finalized pencil treatment. The former distant pending checkmark is retired; completed-review checks and teacher correctness checkmarks are separate from this pending indicator.
+Copy and Copy without corrections are neighbors in the context menu. Selected-passage review uses the contextual action. A fine broken ochre underline belongs to the pending words. Completed-review checks, teacher marks and learner highlights remain visually distinct.
 
 ## Teacher annotations on the same sheet
 

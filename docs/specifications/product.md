@@ -42,7 +42,7 @@ Teacher notes contain actual observed difficulties, explanations, reviewed mater
 - Teacher pages have the same readable hierarchy but no learner write controls.
 - Search finds page titles, writing and attached source text/titles within the selected section. Ctrl/Command+K opens navigation search without adding a permanent shortcut label to the paper.
 - The main writing flow always exists. Optional independent writing areas share the same page, formatting, sources and review context; they are not separate files.
-- The title is distinct from the writing body. The gap below it stays blank and uneditable, separated from the ruled body by a quiet red line.
+- The title is separate from the writing body and accepts up to 500 UTF-16 code units. The gap below it stays blank and uneditable, separated from the ruled body by a quiet red line.
 
 The latest tool names are **Select** and **Text**. Earlier documentation calling Select a native text-selection cursor, or describing permanent text-area grips, is superseded by the interaction matrix.
 
@@ -52,7 +52,9 @@ Sources are additional context supplied with a page, presented in a toggleable r
 
 The browser supports pasted text, text/transcript files, audio, images and PDFs. Segmented transcript JSON can provide timestamped passages, transcript search and audio seeking. SRT/VTT and other text files remain readable context when they do not supply parsed segment data. Source provenance should identify unverified machine transcription; reviewed corrections must not silently overwrite raw ASR.
 
-Review submissions capture their sources alongside the submitted writing. Later edits to a page's sources must not rewrite the teacher's original submission context. Files already retained locally can be available offline; a server-only attachment still needs connectivity.
+The Sources panel docks at desktop widths. Minimize keeps the same player running. Closing it or changing pages pauses playback. During a session the app remembers position, speed and pairing for the current account, page and recording version. One recording can accompany a timed transcript automatically. Several recordings require an explicit choice. A replacement file invalidates that choice. Timed lines support replay, next and loop. Untimed sources retain reading and search. A single attached image can provide the recording artwork.
+
+Review submissions capture their sources alongside the submitted writing. Later edits to a page's sources must not rewrite the teacher's original submission context. Files already retained locally can be available offline. Server-only attachments require connectivity.
 
 ## Review lifecycle
 
@@ -76,7 +78,7 @@ An eventual immediate-submission option should default to triggering a review wh
 
 ## Offline, compatibility and privacy
 
-Local writing, review jobs and file uploads survive reload and synchronize when connectivity returns. A late response must not replace newer local typing. Conflicting clients retain the remote page and a durable local copy; retries should not generate repeated conflict copies or repeated pending submissions.
+Local writing, review jobs and file uploads survive reload and synchronize when connectivity returns. Show the queued indicator only after the local transaction commits. A late response must not replace newer typing. Conflicting clients retain the remote page and a durable local copy. **Open local copy** leads to the recovered writing. Retrying a request must preserve its ID.
 
 Stored writing remains ordinary top-level blocks so older renderers can still read it. Optional layout metadata records the main-flow prefix, independent-area block counts and geometry. Editor-only wrappers do not replace the canonical prose. Text offsets, opaque annotation identities and original review snapshots must survive layout conversions. Default layout without independent areas uses version 1 shape metadata; moved main writing or independent areas use version 2 mappings. Legacy version 1 spatial mappings remain main-flow prose in the current notebook.
 
@@ -95,6 +97,6 @@ Responsive browser behavior is the current parity contract. Physical mobile Japa
 - Automatic review, dedicated pen/stylus input and native app binaries are deferred. They are not hidden completed features.
 - Marquee/object selections support formatting, copying and deletion. Their context-menu Cut, Paste and Mark for review actions are disabled; use a normal contiguous text selection for those actions.
 - There is currently no dedicated text-area resize handle. Select-mode dragging moves writing; rectangle annotations expose their own resize control.
-- A selected review range that begins or ends in structural paragraph separators can be accepted as a snapshot target but cannot always be represented by the current inline review marks. This can produce an annotation quote-validation save error. Immutable targets must not be silently trimmed to conceal it.
-- Segmented text currently associates playback with the page's first audio attachment; explicit pairing of several transcripts with several audio files is not implemented.
+- The editor checks that new review targets can be represented exactly by inline anchors. Older submissions with unsupported boundary separators stay immutable. Read the returned excerpt in the page menu under **Past reviews**.
+- Playback preferences last for the session. Shared transcript-to-recording pairing and cross-device playback positions are outside the current source schema.
 - No quantitative typing-latency or large-document performance guarantee has been established. Browser viewport checks do not replace physical mobile/IME tests.

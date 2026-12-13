@@ -37,3 +37,14 @@ Screenshots containing real notebook writing and supplied podcast transcripts/au
 Excalidraw was the owner's reference for loose minimal controls and paper-like feel; Notion informed typing/formatting and page organization, with the departures in [interactions](../specifications/interactions.md). These references imply neither affiliation nor a license to redistribute either product's source/assets. No ownership or license for an unattributed supplied material sample is inferred here.
 
 Code-native paper-edge and divider assets are also versioned under [public/assets](../../public/assets). Their implementation can evolve; judge the result against the visual specification.
+
+## Redesign implementation
+
+Captured on December 13, 2026 from the production browser build on `codex/redesign` in headless Chrome, with 2× device scale. The notebook ran against intercepted requests for a fictional lesson. The text, correction, original illustration and synthesized audio are described in the [asset record](../redesign/assets.md). The local test server supplied the clip as streamed media, so the audio timeline uses a seek bar. The design review and its original mockups remain in [redesign](../redesign/README.md).
+
+| Desktop at 1440 × 900 | Phone at 390 × 844 |
+| --- | --- |
+| [Writing with the folders closed](study-writing.png) | [Writing with a compact player](study-mini.png) |
+| [Sources beside the writing](study-listening.png) | [Revising a word after feedback](study-feedback.png) |
+
+![The implemented notebook with the transcript open beside editable Japanese writing](study-listening.png)

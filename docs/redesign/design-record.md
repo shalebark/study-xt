@@ -1,6 +1,8 @@
 # Design record
 
-**Proposal, 13 December 2026** · [Source revision](https://github.com/shalebark/study-xt/tree/0ef1b0b28e9909588b040f764749930c08179309) · [Illustrated review](Study-design-review.pdf) · [Interaction specification](interaction-spec.md)
+**Original design evidence, 13 December 2026** · [Source revision](https://github.com/shalebark/study-xt/tree/0ef1b0b28e9909588b040f764749930c08179309) · [Illustrated review](Study-design-review.pdf) · [Interaction specification](interaction-spec.md)
+
+The observations below describe the original baseline. See [implementation status](../specifications/implementation-status.md) for the subsequent changes and test evidence.
 
 ## What informed the design
 

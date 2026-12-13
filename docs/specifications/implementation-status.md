@@ -1,12 +1,20 @@
 # Implementation status and verification boundaries
 
-This is a documentation baseline as of December 13, 2026, not a promise that every edge case has been tested. Accepted requirements are in [product](product.md), [interactions](interactions.md) and [visual design](visual-design.md).
+This record covers the browser implementation on `codex/redesign` as of December 13, 2026. See [product](product.md), [interactions](interactions.md) and [visual design](visual-design.md) for the accepted contracts.
 
 ## Code baseline
 
 - `v0.1.0`: `221839d3478ee838c485c8b6761b014bf1f6b6ee`, accepted by the owner and pushed to `main`.
 - Subsequent shipped browser fixes: `2ac0d5ffbe8c6e6cefee293965d638e901ade201` on `codex/region-formatting` when these specifications were consolidated. Do not assume a branch merge or tag move from this document.
-- Last recorded checks for that code baseline: 249 domain tests, TypeScript checking and the production build passed. Documentation-only edits do not add application verification evidence.
+- [The implementation](https://github.com/shalebark/study-xt/commit/e27baa39185473afbca7103f2612b462fd94f8de) follows the approved [review](../redesign/README.md) at `3cb396c`. It keeps the same notebook storage, teacher API, review snapshot and attachment formats. These changes are on the redesign branch and have no release tag.
+
+## Redesign verification
+
+- TypeScript, 266 tests and the production build passed on Node 24. Focused tests cover delayed and failed local writes, conflicts during submission, mixed Unicode boundaries, late results after retyping, touch cancellation, transcript pairing and loop navigation.
+- The production app ran in Chrome with fictional pages, an intercepted API, an illustration and a short recording. At 320×568, 390×844, 768×1024 and 1440×900, checks exercised layout, Sources, playback, minimize and reopen, correction navigation, Past reviews, search, read-only teacher pages, creation, moving a nested page and title sync. See the [captures and provenance](../design-references/README.md#redesign-implementation).
+- Component-level browser exercises covered area placement, moving and wrapping, native undo and redo, selection formatting, drawer changes while reading and editing, queueing while offline, re-selection and reconnect. A simulated composition event delayed reflow. Physical keyboards, screen readers, mobile IME and real touch devices remain on the [device checklist](../platform-parity.md).
+- The earlier structural-separator defect is guarded at selection and annotation seeding. The editor refuses a target it cannot mark exactly, preserves the selection and leaves historical submissions intact. See [review-selection.test.ts](../../tests/review-selection.test.ts). A removed live binding cannot be restored simply by typing identical words again. Use native Undo for that.
+- Small local recordings up to 4 MiB and three minutes can show a waveform from decoded samples. Longer clips, server streams and unsupported decoders retain the accessible seek range. Position, speed and pairing are session preferences. The compact player uses the same audio element as the full panel.
 
 ## Delivered baseline
 
@@ -18,17 +26,15 @@ Storage keeps ordinary text blocks and opaque annotation bindings. Canvas metada
 
 | Area | Status |
 | --- | --- |
-| Pending-review visual treatment | Amber tint/dashed outline is an accepted placeholder. Further design work is allowed without treating it as final. |
 | Immediate automatic teacher review | Deferred. Marking stores a queue item; it does not call an AI service. No review provider/key is configured. |
 | Desktop/mobile native applications | Desired platforms, not shipped native binaries. Browser-first work continues with a shared model and permissions. |
 | Special handwriting/stylus input | Deferred. Preserve existing ink records; do not confuse handwriting fonts with handwriting recognition. |
 | Physical mobile behavior | Responsive viewport geometry has been checked. Actual touch, Japanese IME, on-screen keyboard, installation and stylus behavior require device checks. |
 | Infinite canvas | Retired as a separate editing mode. The default is a bounded-width notebook with vertical room, independent regions and local navigation. |
-| Rich screenshots of live writing | Kept out of public source. The checked-in reference archive includes only inspected diagrams, material references and UI-only screenshots from the supplied assets. |
+| Public screenshots | Only synthetic content is used in redesign implementation captures. Live study records remain private. |
 
 ## Known defects and limitations
 
-- A pre-existing review-boundary defect was reproduced during local QA: an immutable selected target can include leading structural paragraph separators that text marks cannot represent. Seeding then marks only the words, and a later save can fail with a review-anchor quote mismatch. The immutable target and record must not be silently trimmed or rewritten. This was identified separately from the caret fixes and remained unresolved at this baseline.
 - Independent text-region resizing is not an exposed interaction in the current notebook. The owner removed visible grips and corner handles. Rectangle annotation resizing is a different feature and must not be confused with text-region resizing.
 - Object-selection formatting covers disjoint selected writing. Its context-menu Cut, Paste and Mark for review actions are disabled; do not substitute a bounding selection that includes unselected text. Normal contiguous text selection retains those actions. A future object action needs an explicit range-safe contract.
 - Standard native clipboard and browser permission behavior remains platform-dependent. Do not infer universal clipboard parity from domain tests.
