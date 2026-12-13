@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Study · Interactive design review</title>
+<style>
+*{box-sizing:border-box}
+:root{font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#dfe4df;color:#f7f8f4;color-scheme:light}
+body{height:100dvh;display:flex;flex-direction:column;margin:0}
+header,nav,.devices,.wrap,button,.title{display:flex;align-items:center}
+header{min-height:62px;gap:18px;padding:10px 22px;background:#162e2e}
+.title{gap:12px}
+.title strong{font:normal 28px Georgia;letter-spacing:-1px}
+.title small{color:#bfd3ca;font-weight:500;line-height:1.15}
+nav,.devices{border-radius:9px;background:#ffffff12;padding:3px;min-height:38px}
+.wrap{gap:8px;margin-left:auto}
+button,select{font:inherit;border:none;color:inherit;border-radius:7px;cursor:pointer;background:transparent}
+button{height:34px;min-width:33px;gap:7px;justify-content:center;padding:0 8px;font-weight:500}
+button:hover,select:hover{background:#ffffff20}
+button[aria-pressed=true]{color:#183b36;background:#f6f8f3}
+select{padding:5px 2px;font-weight:600;width:176px}
+option{background:white;color:#1f3934}
+svg{display:block;width:17px;height:17px;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;fill:none;flex:none}
+#hint{margin:0;color:#d4e1dc;font-size:13px;max-width:480px}
+main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#window{width:100%;height:100%;position:relative}
+iframe{width:100%;height:100%;border:0;background:#fcfcf8;display:block}
+#before{display:flex;align-items:center;justify-content:center;inset:0;position:absolute;background:#dfe4df}
+#before img{display:block;max-width:100%;max-height:100%;box-shadow:0 10px 40px #1a302b18}
+[hidden]{display:none!important}
+#window.phone{border-radius:24px;overflow:hidden;width:min(390px,100%);height:min(844px,100% - 24px);box-shadow:0 0 0 4px #253633,0 18px 40px #18273028}
+:focus-visible{outline:2px solid #ffce8b;outline-offset:2px}
+@media(max-width:1160px){#hint{max-width:300px}.title small{display:none}header{gap:10px;padding-inline:14px}}
+@media(max-width:945px){#hint{display:none}.devices span{display:none}}
+@media(max-width:700px){header{min-height:52px;padding:6px 8px;gap:6px}.title,.devices,#wide{display:none}select{width:140px;font-size:13px}button{min-width:28px;padding:0 5px}.wrap{gap:3px}#window.phone{height:100%;width:100%;border-radius:0}#compare{font-size:12px}}
+@media(max-width:349px){select{width:111px}#compare{padding:0}header{padding-inline:4px}}
+</style>
+<header>
+  <div class="title"><strong>Study</strong><small>Fictional<br>preview</small></div>
+  <nav aria-label="Prototype scene">
+    <button id="prev" aria-label="Previous scene"></button>
+    <select id="scenes" aria-label="Choose a demo scene"></select>
+    <button id="next" aria-label="Next scene"></button>
+  </nav>
+  <p id="hint"></p>
+  <div class="wrap">
+    <div class="devices">
+      <button id="desktop" aria-label="Desktop layout" aria-pressed="true"><span>Desktop</span></button>
+      <button id="phone" aria-label="Phone layout" aria-pressed="false"><span>Phone</span></button>
+    </div>
+    <button id="compare" aria-pressed="false" title="Show the existing notebook capture">Before</button>
+    <button id="reset" aria-label="Reset this demo" title="Reset this demo"></button>
+    <button id="wide" aria-label="Open this scene by itself" title="Open this scene by itself"></button>
+  </div>
+</header>
+<main>
+  <div id="window">
+    <iframe title="Fictional interactive notebook. Changes last for this scene only." allow="autoplay"></iframe>
+    <div id="before" hidden><img alt="Original Study interface with fictional content"></div>
+  </div>
+</main>
+<script src="prototype/icons.js"></script>
+<script>
+const scenes=[
+ ['listen','Listen together','Play a line, then minimize Sources and keep writing.'],
+ ['write','Keep listening','Replay the current line or reopen the transcript from the player.'],
+ ['select','Select a passage','Mark the highlighted sentence. This demo never sends your writing.'],
+ ['offline','Offline','The passage is still on this device. Compare with the next scene.'],
+ ['waiting','Teacher queue','The teacher can now see the request. Review is manual.'],
+ ['feedback','Teacher feedback','Choose Edit を, type に, then undo to restore the red mark.'],
+ ['notes','My notes','Search for 海 or open the feather tab for teacher notes.'],
+ ['teacher','Teacher’s notes','A read-only page. Try selecting text and opening Sources.'],
+ ['focus','Just the sheet','Select a tool or open a colored tab. Changes reset between scenes.']
+];
+const $=sel=>document.querySelector(sel);
+const visual=(id,n)=>$(id).insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24">'+paths[n]+'</svg>');
+for(const [id,n] of Object.entries({prev:'ChevronLeft',next:'ChevronRight',desktop:'Monitor',phone:'Smartphone',reset:'RefreshCcw',wide:'SquareArrowOutUpRight'}))visual('#'+id,n);
+$('#scenes').innerHTML=scenes.map(([key,label],i)=>'<option value="'+key+'">'+('0'+(i+1)).slice(-2)+'　'+label+'</option>').join('');
+let i=Math.max(0,scenes.findIndex(([k])=>k===location.hash.slice(1)));
+let loadCount=0;
+function compare(state){
+  $('#before').hidden=!state;
+  $('#compare').setAttribute('aria-pressed',state);
+  $('#compare').textContent=state?'After':'Before';
+  $('iframe').inert=state;
+  $('#hint').textContent=state?'Current interface · Static capture with fictional content':scenes[i][2];
+  if(!state)return;
+  const small=$('#window').clientWidth<=700;
+  const file=small?'current-phone':({listen:'current-sources',write:'current-caret'})[scenes[i][0]]||'current';
+  $('#before img').src='mocks/'+file+'.png';
+}
+function setScene(index){
+  i=(index+scenes.length)%scenes.length;
+  $('#scenes').selectedIndex=i;compare(false);
+  $('iframe').src='prototype/sheet.html?scene='+(++loadCount)+'#'+scenes[i][0];
+  history.replaceState(null,'','#'+scenes[i][0]);
+}
+function switchSize(phone){
+  $('#window').classList.toggle('phone',phone);
+  $('#phone').setAttribute('aria-pressed',phone);
+  $('#desktop').setAttribute('aria-pressed',!phone);
+  if(!$('#before').hidden)compare(true);
+}
+$('#prev').onclick=()=>setScene(i-1);
+$('#next').onclick=()=>setScene(i+1);
+$('#scenes').onchange=e=>setScene(e.target.selectedIndex);
+$('#desktop').onclick=()=>switchSize(false);
+$('#phone').onclick=()=>switchSize(true);
+$('#reset').onclick=()=>setScene(i);
+$('#compare').onclick=()=>compare($('#before').hidden);
+$('#wide').onclick=()=>window.open('prototype/sheet.html#'+scenes[i][0],'_blank','noopener');
+addEventListener('message',e=>{
+  if(e.source!==$('iframe').contentWindow)return;
+  const dest=scenes.findIndex(([key])=>key===e.data?.studyScene);
+  if(dest!==-1)setScene(dest);
+});
+setScene(i);
+</script>
+</html>

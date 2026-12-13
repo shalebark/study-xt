@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Study • Fictional notebook prototype</title>
+<link href="sheet.css" rel="stylesheet">
+<script src="icons.js" defer></script>
+<script src="sheet.js" defer></script>
+</head>
+<body>
+<div id="desk">
+  <main id="paper" aria-label="Notebook">
+    <div id="viewport" tabindex="0" aria-label="Scroll the paper">
+      <div id="world">
+        <header>
+          <h1 lang="ja" spellcheck="false" contenteditable="plaintext-only">海辺の小さな駅</h1>
+          <button id="sync" data-do="sync" aria-label="Save details"></button>
+        </header>
+        <article id="ruled" lang="ja">
+          <div id="writing" role="textbox" aria-label="My writing" aria-multiline="true" contenteditable="true" spellcheck="false">
+            <h2>聞き取り <i lang="en">Listening</i></h2>
+            <p class="opening">トンネルを抜けると、<span class="clause"><span class="underline">目の前に</span>海が広がります。</span></p>
+            <p class="opening"><span class="swipe">海沿い</span>を走る赤い電車。<span class="clause">窓を開けると、潮の香りがします。</span></p>
+            <p><br></p>
+            <h2>ことば <i lang="en">Vocabulary</i></h2>
+            <p class="vocab"><span>海沿い</span><span>うみぞい</span><i lang="en">along the coast</i></p>
+            <p class="vocab"><span>車窓</span><span>しゃそう</span><i lang="en">train window</i></p>
+            <p class="vocab"><span>潮の香り</span><span>しおのかおり</span><i lang="en">scent of the sea</i></p>
+            <p class="gloss-space"><br></p>
+            <h2>作文 <i lang="en">My turn</i></h2>
+            <p><br></p>
+            <p><span id="target">小さな駅で、赤い電車<span id="particle">を</span>乗りました。</span></p>
+            <p>窓の外には、青い海が広がっていました。</p>
+            <p id="nextLine">次は、<span class="swipe peach">夕日が沈むころ</span>に乗ってみたいです。</p>
+            <p><br></p>
+            <p class="question">「見える」と「見られる」の違いは？</p>
+            <p><br></p>
+          </div>
+          <div id="gloss" contenteditable="plaintext-only" spellcheck="false" aria-label="Independent writing area">目の前に<br><span lang="en">→ right in front of me</span></div>
+          <button id="red" data-do="note" aria-label="Teacher’s note on を. Read the explanation." hidden>に</button>
+          <button id="done" data-do="note" aria-label="Reviewed passage. Open teacher’s note." hidden><b data-icon="Check"></b></button>
+          <div id="drawing"></div>
+        </article>
+      </div>
+    </div>
+    <div id="edges" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div id="tabs">
+      <button class="tab mine" data-do="pages" aria-label="My notes" aria-expanded="false"><span>My notes</span><b data-icon="NotebookText"></b></button>
+      <button class="tab theirs" data-do="teacher" aria-label="Teacher’s notes" aria-expanded="false"><span>Teacher’s notes</span><b data-icon="Feather"></b></button>
+    </div>
+    <button class="tab src" data-do="sources" aria-label="Sources" aria-expanded="false"><b data-icon="Headphones"></b><span>Sources</span></button>
+    <div id="tools" class="float" aria-label="Page tools" role="group"></div>
+    <section id="camera" aria-label="View controls">
+      <button id="map" aria-label="Page overview. Drag to pan, or use arrow keys." class="float">
+        <span id="little"></span><span id="view"></span>
+      </button>
+      <div id="zoom" class="float">
+        <button data-do="minus" aria-label="Zoom out"><b data-icon="Minus"></b></button>
+        <button data-do="resetZoom" aria-label="Reset zoom">100%</button>
+        <button data-do="plus" aria-label="Zoom in"><b data-icon="Plus"></b></button>
+      </div>
+    </section>
+    <section id="mini" class="float" aria-label="Compact player" hidden>
+      <button data-do="sources" aria-label="Reopen transcript"><img src="coast.png" alt=""><span lang="ja">海辺の旅</span><time>0:10</time></button>
+      <button data-do="replay" aria-label="Replay line"><b data-icon="RotateCcw"></b></button>
+      <button data-do="play" aria-label="Play"></button>
+      <button data-do="stop" aria-label="Dismiss player"><b data-icon="X"></b></button>
+    </section>
+  </main>
+  <aside id="source" aria-label="Sources" hidden>
+    <div class="bar"><button data-do="library" class="library">Sources <b data-icon="ChevronDown"></b></button>
+      <button data-do="shrink" aria-label="Minimize player" title="Keep listening"><b data-icon="PanelRightClose"></b>Minimize</button>
+      <button data-do="stop" aria-label="Close sources and pause"><b data-icon="X"></b></button>
+    </div>
+    <div id="listen">
+      <button id="art" data-do="enlarge" aria-label="Enlarge picture source"><img src="coast.png" alt="A red railcar running between the blue sea and Japanese hills"><b data-icon="Maximize2"></b></button>
+      <div class="track"><h3 lang="ja">海辺の旅</h3><button data-do="pair" title="Linked recording and transcript" aria-label="Linked sources"><b data-icon="Link2"></b>3 sources</button></div>
+      <div class="wave"><div aria-hidden="true" id="peaks"></div><input type="range" aria-label="Playback position" min="0" max="30.879" step="0.01" value="10.5"></div>
+      <div class="times"><time>0:10</time><span>0:31</span></div>
+      <div id="transport">
+        <button data-do="speed" aria-label="Playback speed">1×</button>
+        <button data-do="back" aria-label="Previous line" title="Previous line"><b data-icon="SkipBack"></b></button>
+        <button data-do="play" aria-label="Play"></button>
+        <button data-do="forward" aria-label="Next line" title="Next line"><b data-icon="SkipForward"></b></button>
+        <button data-do="loop" aria-label="Loop this line" title="Loop this line" aria-pressed="false"><b data-icon="Repeat1"></b></button>
+      </div>
+    </div>
+    <section id="transcript">
+      <div class="bar"><strong>Transcript</strong><button data-do="provenance" class="tag">Unverified</button>
+        <button data-do="find" aria-label="Search transcript"><b data-icon="Search"></b></button></div>
+      <label class="search" hidden><b data-icon="Search"></b><input type="search" placeholder="Find in transcript" aria-label="Find in transcript"></label>
+      <div id="lines" tabindex="0"></div>
+      <button id="return" class="float" data-do="return" hidden>Current line <b data-icon="AudioLines"></b></button>
+    </section>
+    <audio id="audio" preload="auto" src="coast.mp3"></audio>
+  </aside>
+  <aside id="drawer" class="float" aria-label="Pages" hidden></aside>
+</div>
+<section id="pop" class="float" hidden></section>
+<div id="status" role="status" aria-live="polite"></div>
+<dialog id="photo" aria-label="Picture source"><img src="coast.png" alt="A little red train running along the coast"><button data-do="closePhoto" aria-label="Close picture"><b data-icon="X"></b></button></dialog>
+</body></html>

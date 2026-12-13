@@ -4,6 +4,10 @@ A browser-first Japanese study notebook. Write continuously on a wide ruled page
 
 Product behavior, design philosophy, interaction rules, visual references and known limitations are versioned in the [specification repository](docs/specifications/README.md). Start there before changing the experience.
 
+## Design proposal
+
+The [redesign review and interactive mockups](docs/redesign/README.md) explore listening alongside the page, marking a passage, revising a word and working on a phone. The prototype uses fictional content and runs locally. The application and accepted specifications are unchanged.
+
 ## First version
 
 - Hover/focus side-folder drawers for page creation, nesting and search; a matching Sources drawer on the right.
